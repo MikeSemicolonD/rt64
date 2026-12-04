@@ -352,7 +352,13 @@ namespace RT64 {
 
         // Alpha blending is performed by using dual source blending. The blending factor will be in the secondary output.
         RenderBlendDesc &targetBlend = pipelineDesc.renderTargetBlend[0];
-        if (c.alphaBlend) {
+#   if defined(__APPLE__) && defined(__x86_64__)
+        // Intel Mac drivers store no depth from a draw with a second output and a discard unless blending reads that output. Without alpha blending the shader writes 1 there, so this blend leaves the colour unchanged.
+        const bool dualSourceBlend = true;
+#   else
+        const bool dualSourceBlend = c.alphaBlend;
+#   endif
+        if (dualSourceBlend) {
             targetBlend.blendEnabled = true;
             targetBlend.srcBlend = RenderBlend::SRC1_ALPHA;
             targetBlend.dstBlend = RenderBlend::INV_SRC1_ALPHA;
