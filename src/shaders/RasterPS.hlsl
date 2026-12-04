@@ -124,9 +124,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
     
     computeLOD(otherMode, instanceRenderIndices[renderIndex].rdpTileCount, instanceRDPParams[instanceIndex].primLOD, lodScale, ddxuvx, ddyuvy, tileIndex0, tileIndex1, lodFraction);
 
-    float4 texVal0 = float4(0.0f, 0.0f, 0.0f, 1.0f);
-    float4 texVal1 = float4(0.0f, 0.0f, 0.0f, 1.0f);
-    if (renderFlagUsesTexture0(rp.flags)) {
+    // A draw with no tile loaded would read another draw's tile, which differs per backend. RS64's intro backdrop (fog blended by TEXEL0 alpha) needs alpha 0 there.
+    const bool hasTiles = instanceRenderIndices[renderIndex].rdpTileCount > 0;
+    float4 texVal0 = float4(0.0f, 0.0f, 0.0f, hasTiles ? 1.0f : 0.0f);
+    float4 texVal1 = texVal0;
+    if (hasTiles && renderFlagUsesTexture0(rp.flags)) {
         const uint globalTileIndex = instanceRenderIndices[renderIndex].rdpTileIndex + tileIndex0;
         RDPTile rdpTile = RDPTiles[globalTileIndex];
         if (!renderFlagDynamicTiles(rp.flags)) {
@@ -150,7 +152,7 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
 #endif
     }
     
-    if (renderFlagUsesTexture1(rp.flags)) {
+    if (hasTiles && renderFlagUsesTexture1(rp.flags)) {
         const bool oneCycleHardwareBug = (otherMode.cycleType() == G_CYC_1CYCLE);
         const uint globalTileIndex = instanceRenderIndices[renderIndex].rdpTileIndex + (oneCycleHardwareBug ? tileIndex0 : tileIndex1);
         RDPTile rdpTile = RDPTiles[globalTileIndex];
