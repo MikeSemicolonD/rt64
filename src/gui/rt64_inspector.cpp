@@ -30,6 +30,11 @@
 #   include "plume_d3d12.h"
 #endif
 
+#if defined(__APPLE__)
+#   include "imgui/backends/imgui_impl_metal.h"
+#   include "plume_metal.h"
+#endif
+
 #ifdef PLUME_WEBGPU_ENABLED
 #   include "imgui/backends/imgui_impl_wgpu.h"
 #   include "plume_webgpu.h"
@@ -162,6 +167,14 @@ namespace RT64 {
             ImGui_ImplVulkan_Init(&initInfo);
             break;
         }
+#   ifdef __APPLE__
+        case UserConfiguration::GraphicsAPI::Metal: {
+            MetalDevice *interfaceDevice = static_cast<MetalDevice *>(device);
+            ImGui_ImplMetal_Init(interfaceDevice->mtl);
+            ImGui_ImplMetal_CreateDeviceObjects(interfaceDevice->mtl);
+            break;
+        }
+#   endif
 #   ifdef PLUME_D3D11_ENABLED
         case UserConfiguration::GraphicsAPI::D3D11: {
             D3D11Device *interfaceDevice = static_cast<D3D11Device *>(device);
@@ -194,6 +207,12 @@ namespace RT64 {
             vulkanContext.reset(nullptr);
             break;
         }
+#   ifdef __APPLE__
+        case UserConfiguration::GraphicsAPI::Metal: {
+            ImGui_ImplMetal_Shutdown();
+            break;
+        }
+#   endif
 #   ifdef PLUME_D3D11_ENABLED
         case UserConfiguration::GraphicsAPI::D3D11: {
             std::scoped_lock lock(static_cast<D3D11Device *>(device)->contextMutex);
@@ -256,6 +275,12 @@ namespace RT64 {
             ImGui_ImplVulkan_NewFrame();
             break;
         }
+#   ifdef __APPLE__
+        case UserConfiguration::GraphicsAPI::Metal: {
+            // The Metal new frame waits for the draw, which has the render pass descriptor it needs.
+            break;
+        }
+#   endif
 #   ifdef PLUME_D3D11_ENABLED
         case UserConfiguration::GraphicsAPI::D3D11: {
             ImGui_ImplDX11_NewFrame();
@@ -381,6 +406,25 @@ namespace RT64 {
                 ImGui_ImplVulkan_RenderDrawData(drawData, interfaceCommandList->vk);
                 break;
             }
+#       ifdef __APPLE__
+            case UserConfiguration::GraphicsAPI::Metal: {
+                NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
+                MetalCommandList *interfaceCommandList = static_cast<MetalCommandList *>(commandList);
+                interfaceCommandList->checkActiveRenderEncoder();
+
+                // A render pass descriptor for the swap chain's only color target, loaded and stored so ImGui draws over the frame.
+                MTL::RenderPassDescriptor *renderDescriptor = MTL::RenderPassDescriptor::renderPassDescriptor();
+                MTL::RenderPassColorAttachmentDescriptor *colorAttachment = renderDescriptor->colorAttachments()->object(0);
+                colorAttachment->setTexture(interfaceCommandList->targetFramebuffer->colorAttachments[0].getTexture());
+                colorAttachment->setLoadAction(MTL::LoadActionLoad);
+                colorAttachment->setStoreAction(MTL::StoreActionStore);
+
+                ImGui_ImplMetal_NewFrame(renderDescriptor);
+                ImGui_ImplMetal_RenderDrawData(drawData, interfaceCommandList->mtl, interfaceCommandList->activeRenderEncoder);
+                pool->release();
+                break;
+            }
+#       endif
 #       ifdef PLUME_D3D11_ENABLED
             case UserConfiguration::GraphicsAPI::D3D11: {
                 // D3D11 commands replay at submission, after ImGui may have started the next frame, so the draw lists are copied.
