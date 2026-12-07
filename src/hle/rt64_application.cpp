@@ -270,12 +270,9 @@ namespace RT64 {
                     forceVulkanForCompatibility = true;
                 }
                 else if (automaticGraphicsAPI) {
-                    // Wireframe artifacts have been reported when using a high-precision color format on RDNA3 GPUs in D3D12. The workaround is to switch to Vulkan if this is the case.
-                    bool isRX7 = deviceDescription.name.find("AMD Radeon RX 7") != std::string::npos;
-                    bool isTheCoolerRX7 = deviceDescription.name.find("AMD Radeon(TM) RX 7") != std::string::npos;
-                    bool isRDNA3 = isRX7 || isTheCoolerRX7;
-                    bool useHDRinD3D12 = (userConfig.internalColorFormat == UserConfiguration::InternalColorFormat::Automatic) && device->getCapabilities().preferHDR;
-                    forceVulkanForCompatibility = isRDNA3 && useHDRinD3D12;
+                    // AMD's D3D12 drivers crash at startup or draw wireframe artifacts on integrated GPUs (Z1 Extreme, Vega) and RDNA3, which Vulkan avoids. Integrated GPUs
+                    // name themselves "AMD Radeon(TM) Graphics", so no name check can single them out.
+                    forceVulkanForCompatibility = true;
                 }
             }
         }
@@ -289,26 +286,20 @@ namespace RT64 {
             }
         }
         
+        // The D3D12 device stays when Vulkan doesn't start, since the workaround now covers every AMD GPU in automatic mode.
         if (forceVulkanForCompatibility) {
-            fprintf(stdout, "Falling back to Vulkan due to device workaround.\n");
-
-            device.reset();
-            renderInterface.reset();
-            renderInterface = CreateVulkanInterfaceWrapper(appWindow->windowHandle);
-            if (renderInterface == nullptr) {
-                fprintf(stderr, "Unable to initialize graphics API.\n");
-                return SetupResult::GraphicsAPINotFound;
+            std::unique_ptr<RenderInterface> vulkanInterface = CreateVulkanInterfaceWrapper(appWindow->windowHandle);
+            std::unique_ptr<RenderDevice> vulkanDevice = (vulkanInterface != nullptr) ? vulkanInterface->createDevice() : nullptr;
+            if (vulkanDevice != nullptr) {
+                fprintf(stdout, "Falling back to Vulkan due to device workaround.\n");
+                device = std::move(vulkanDevice);
+                renderInterface = std::move(vulkanInterface);
+                chosenGraphicsAPI = UserConfiguration::GraphicsAPI::Vulkan;
+                deviceDescription = device->getDescription();
             }
-
-            chosenGraphicsAPI = UserConfiguration::GraphicsAPI::Vulkan;
-
-            device = renderInterface->createDevice();
-            if (device == nullptr) {
-                fprintf(stderr, "Unable to find compatible graphics device.\n");
-                return SetupResult::GraphicsDeviceNotFound;
+            else {
+                fprintf(stderr, "Vulkan didn't start for the device workaround, staying on D3D12.\n");
             }
-
-            deviceDescription = device->getDescription();
         }
 
         // Detect if the application should use HDR framebuffers or not.
