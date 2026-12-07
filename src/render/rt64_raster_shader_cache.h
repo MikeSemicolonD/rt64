@@ -56,6 +56,8 @@ namespace RT64 {
         bool usesHDR = false;
         std::atomic<bool> noUbershader = false;
         std::atomic<uint32_t> compiledCount = 0;
+        std::atomic<int64_t> longestCompileUs = 0;
+        std::atomic<int64_t> statsLoggedMs = 0;
         std::atomic<int64_t> pipelineCacheSavedMs = 0;
         FILE *comboFile = nullptr;
         

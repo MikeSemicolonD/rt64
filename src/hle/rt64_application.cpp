@@ -139,6 +139,12 @@ namespace RT64 {
 
         // Resolve the graphics API option in case it's automatic.
         chosenGraphicsAPI = UserConfiguration::resolveGraphicsAPI(userConfig.graphicsAPI);
+        const char *apiReason = (userConfig.graphicsAPI != UserConfiguration::GraphicsAPI::Automatic) ? "saved choice" : "default";
+#   ifdef _WIN32
+        if ((userConfig.graphicsAPI == UserConfiguration::GraphicsAPI::Automatic) && (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::Vulkan)) {
+            apiReason = "Wine";
+        }
+#   endif
 
 #   ifdef _WIN32
         // Windows falls back to the other API option in case of failure, and then to D3D11 for older GPUs, for an explicit choice too so a saved one that fails still starts.
@@ -157,10 +163,12 @@ namespace RT64 {
                 if (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12) {
                     fprintf(stderr, "Unable to initialize a D3D12 device. Falling back to Vulkan.\n");
                     chosenGraphicsAPI = UserConfiguration::GraphicsAPI::Vulkan;
+                    apiReason = "D3D12 failed";
                 }
                 else if (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::Vulkan) {
                     fprintf(stderr, "Unable to initialize a Vulkan device. Falling back to D3D12.\n");
                     chosenGraphicsAPI = UserConfiguration::GraphicsAPI::D3D12;
+                    apiReason = "Vulkan failed";
                 }
 
                 renderInterface.reset();
@@ -168,6 +176,7 @@ namespace RT64 {
             else if (creationAttempt == 2) {
                 fprintf(stderr, "Unable to initialize a D3D12 or Vulkan device. Falling back to D3D11.\n");
                 chosenGraphicsAPI = UserConfiguration::GraphicsAPI::D3D11;
+                apiReason = "D3D12 and Vulkan failed";
                 renderInterface.reset();
             }
 #       endif
@@ -227,13 +236,6 @@ namespace RT64 {
         fprintf(stdout, "Device Name: %s\n", deviceDescription.name.c_str());
         fprintf(stdout, "Device Vendor: 0x%X\n", static_cast<unsigned>(deviceDescription.vendor));
         fprintf(stdout, "Driver Version: 0x%" PRIx64 "\n", deviceDescription.driverVersion);
-
-        // Without the ubershader draws wait for their specialized shaders; texture slots imply it, ROGUESQ_UBERSHADER=0 forces it for testing.
-        textureSlots = UsesTextureSlots(chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D11, chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12, device->getCapabilities());
-        skipUbershader = textureSlots || !rs64env::on("ROGUESQ_UBERSHADER", true);
-        if (skipUbershader) {
-            fprintf(stderr, "[RT64] ubershader off%s: draws wait for their specialized shaders\n", textureSlots ? " (texture slots)" : "");
-        }
 
         // Detect if the application should use hardware resolve or not.
         bool usesHardwareResolve = (userConfig.hardwareResolve != UserConfiguration::HardwareResolve::Disabled);
@@ -296,10 +298,21 @@ namespace RT64 {
                 renderInterface = std::move(vulkanInterface);
                 chosenGraphicsAPI = UserConfiguration::GraphicsAPI::Vulkan;
                 deviceDescription = device->getDescription();
+                apiReason = "driver workaround";
             }
             else {
                 fprintf(stderr, "Vulkan didn't start for the device workaround, staying on D3D12.\n");
+                apiReason = "driver workaround, Vulkan failed";
             }
+        }
+
+        fprintf(stderr, "[gfx] graphics API: %s -> %s (%s), GPU \"%s\"\n", nlohmann::json(userConfig.graphicsAPI).get<std::string>().c_str(), nlohmann::json(chosenGraphicsAPI).get<std::string>().c_str(), apiReason, deviceDescription.name.c_str());
+
+        // Without the ubershader draws wait for their specialized shaders; texture slots imply it, ROGUESQ_UBERSHADER=0 forces it for testing.
+        textureSlots = UsesTextureSlots(chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D11, chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12, device->getCapabilities());
+        skipUbershader = textureSlots || !rs64env::on("ROGUESQ_UBERSHADER", true);
+        if (skipUbershader) {
+            fprintf(stderr, "[RT64] ubershader off%s: draws wait for their specialized shaders\n", textureSlots ? " (texture slots)" : "");
         }
 
         // Detect if the application should use HDR framebuffers or not.

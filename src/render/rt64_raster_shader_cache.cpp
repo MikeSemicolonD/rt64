@@ -101,11 +101,17 @@ namespace RT64 {
                 const RenderMultisampling multisampling = shaderCache->multisampling;
                 // A variant the compiler fails on (an error, or a dxcompiler fault turned into one) is skipped; its draws stay on the ubershader.
                 std::unique_ptr<RasterShader> newShader;
+                const auto compileStart = std::chrono::steady_clock::now();
                 try {
                     newShader = std::make_unique<RasterShader>(shaderCache->device, shaderDesc, uberPipelineLayout, shaderCache->shaderFormat, multisampling, shaderCompiler.get(), &shaderCache->optimizerCacheSPIRV);
                 }
                 catch (const std::exception &e) {
                     fprintf(stderr, "[shader-cache] variant %016llX skipped: %s\n", (unsigned long long)shaderDesc.hash(), e.what());
+                }
+
+                const int64_t compileUs = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - compileStart).count();
+                int64_t longestUs = shaderCache->longestCompileUs.load();
+                while ((compileUs > longestUs) && !shaderCache->longestCompileUs.compare_exchange_weak(longestUs, compileUs)) {
                 }
 
                 if (newShader != nullptr) {
@@ -128,6 +134,12 @@ namespace RT64 {
                 const bool due = ((nowMs - lastMs) >= SaveIntervalMs) && shaderCache->pipelineCacheSavedMs.compare_exchange_strong(lastMs, nowMs);
                 if (idle || due) {
                     shaderCache->device->savePipelineCache();
+                }
+
+                constexpr int64_t StatsIntervalMs = 30000;
+                int64_t statsMs = shaderCache->statsLoggedMs.load();
+                if (idle && ((nowMs - statsMs) >= StatsIntervalMs) && shaderCache->statsLoggedMs.compare_exchange_strong(statsMs, nowMs)) {
+                    fprintf(stderr, "[shader-cache] %u compiled, longest %.1f ms\n", shaderCache->compiledCount.load(), shaderCache->longestCompileUs.load() / 1000.0);
                 }
             }
 
@@ -265,6 +277,7 @@ namespace RT64 {
         RasterShaderCache *self = this;
         activeShaderCache.compare_exchange_strong(self, nullptr);
         compilationThreads.clear();
+        fprintf(stderr, "[shader-cache] %u compiled this run, longest %.1f ms\n", compiledCount.load(), longestCompileUs.load() / 1000.0);
     }
 
     void RasterShaderCache::getCompileStatus(uint32_t &pending, uint32_t &compiled) {

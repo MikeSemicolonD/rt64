@@ -1382,7 +1382,15 @@ namespace RT64 {
                 }
 
                 RenderCommandSemaphore *waitSemaphore = drawSemaphores[swapChainIndex].get();
+                const Timestamp previousPresent = presentTimestamp;
                 presentTimestamp = Timer::current();
+                if (previousPresent != Timestamp()) {
+                    const std::unique_lock<std::mutex> lock(frameTimesMutex);
+                    if (frameTimesMs.size() < 20000) {
+                        frameTimesMs.push_back(Timer::deltaMicroseconds(previousPresent, presentTimestamp) / 1000.0f);
+                    }
+                }
+
                 swapChainValid = ext.swapChain->present(swapChainIndex, &waitSemaphore, 1);
                 presentProfiler.logAndRestart();
             }
@@ -1396,6 +1404,12 @@ namespace RT64 {
         if (!presentNotified) {
             notifyPresentId(present);
         }
+    }
+
+    void PresentQueue::takeFrameTimes(std::vector<float> &out) {
+        const std::unique_lock<std::mutex> lock(frameTimesMutex);
+        out.swap(frameTimesMs);
+        frameTimesMs.clear();
     }
 
     void PresentQueue::suspendSurface() {

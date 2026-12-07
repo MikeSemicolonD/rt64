@@ -67,6 +67,9 @@ namespace RT64 {
         std::unique_ptr<Inspector> inspector;
         ProfilingTimer presentProfiler = ProfilingTimer(120);
         Timestamp presentTimestamp;
+        // Milliseconds between presents since the last takeFrameTimes, for the periodic frame-time log.
+        std::mutex frameTimesMutex;
+        std::vector<float> frameTimesMs;
         VIHistory viHistory;
         bool presentWaitEnabled = false;
         std::atomic<bool> surfaceSuspended = false;
@@ -76,6 +79,7 @@ namespace RT64 {
         // progress), and move it to the new window when the app returns.
         void suspendSurface();
         void resumeSurface(RenderWindow renderWindow);
+        void takeFrameTimes(std::vector<float> &out);
 
         PresentQueue();
         ~PresentQueue();
