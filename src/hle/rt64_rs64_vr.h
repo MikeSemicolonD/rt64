@@ -128,6 +128,9 @@ extern "C" {
     // 1 while culls and the HUD must work in every direction: a session or the fake head turn (ROGUESQ_VR_FAKE_YAW).
     int rs64_vr_active(void);
 
+    // The game's video clock in ticks per second: 60, or the frame cap times its subticks while mission logic runs above 30 fps.
+    uint32_t rs64_vi_rate(void);
+
     // 1 while the opening crawl plays (the host's mod_level_hooks), through its planet pan-down.
     int rs64_crawl_playing(void);
 

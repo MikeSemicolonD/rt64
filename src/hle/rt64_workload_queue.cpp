@@ -1140,6 +1140,7 @@ namespace RT64 {
         uint32_t originalRateForTicks = 0;
         uint32_t displayRateForTicks = 0;
         bool variableForTicks = false;
+        int64_t tickStepForTicks = 1;
         int64_t tickStep = 1;
         int64_t frameSpan = 1;
         int processCursor = -1;
@@ -1286,18 +1287,22 @@ namespace RT64 {
 
                     // ROGUESQ_INTERP_VARIABLE: time each real frame by its own VI count instead of the averaged rate, so a frame the game stretched to 3 VIs tweens over 3 VIs.
                     static const bool s_variable = rs64env::on("ROGUESQ_INTERP_VARIABLE", true);
-                    const bool variable = s_variable && generateInterpolatedFrames && (workload.viFrameTicks >= 1) && (workload.viFrameTicks <= 8);
+
+                    // Ticks are counted at the video clock's own rate: above 30 fps it runs several times faster than 60 Hz, and counted at 60 each frame got that many times too many tweens.
+                    const uint32_t viRate = std::max<uint32_t>(rs64_vi_rate(), 60);
+                    const bool variable = s_variable && generateInterpolatedFrames && (workload.viFrameTicks >= 1) && (workload.viFrameTicks <= viRate * 8 / 60);
                     if (variable) {
-                        tickStep = 60;
-                        frameSpan = int64_t(workloadConfig.targetRate) * std::min<uint32_t>(workload.viFrameTicks, 4);
+                        tickStep = viRate;
+                        frameSpan = int64_t(workloadConfig.targetRate) * std::min<uint32_t>(workload.viFrameTicks, viRate * 4 / 60);
                     }
                     else {
                         tickStep = workload.viOriginalRate;
                         frameSpan = workloadConfig.targetRate;
                     }
 
-                    const bool resetTicks = !generateInterpolatedFrames || (originalRateForTicks != workload.viOriginalRate) || (displayRateForTicks != workloadConfig.targetRate) || !displayRateAboveOriginal || (variableForTicks != variable);
+                    const bool resetTicks = !generateInterpolatedFrames || (originalRateForTicks != workload.viOriginalRate) || (displayRateForTicks != workloadConfig.targetRate) || !displayRateAboveOriginal || (variableForTicks != variable) || (tickStepForTicks != tickStep);
                     variableForTicks = variable;
+                    tickStepForTicks = tickStep;
                     if (resetTicks) {
                         logicalTicks = 0;
                         displayTicks = 0;
@@ -1310,8 +1315,7 @@ namespace RT64 {
                 uint32_t displayFrames = 1;
                 if (generateInterpolatedFrames) {
                     logicalTicks += frameSpan;
-                    displayFrames = uint32_t((logicalTicks - displayTicks) / tickStep);
-                    deltaTimeMs = 1.0f / float(workloadConfig.targetRate);
+                    displayFrames = uint32_t((logicalTicks - displayTicks) / tickStep);                    deltaTimeMs = 1.0f / float(workloadConfig.targetRate);
 
                     if ((displayFrames > 1) && frameReduction) {
                         displayTicks += tickStep;
