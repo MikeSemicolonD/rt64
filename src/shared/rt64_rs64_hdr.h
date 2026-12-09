@@ -27,12 +27,13 @@ namespace interop {
     float rs64HdrLog2(float x) { return log2(x); }
 #endif
 
-    inline float rs64HdrSrgbToLinear(float c) {
-        return (c <= 0.04045f) ? (c / 12.92f) : rs64HdrPow((c + 0.055f) / 1.055f, 2.4f);
+    // Gamma 2.2, as SDR monitors show the game: the piecewise sRGB curve lifts the shadows and looks washed out in HDR.
+    inline float rs64HdrSdrToLinear(float c) {
+        return rs64HdrPow((c > 0.0f) ? c : 0.0f, 2.2f);
     }
 
-    inline float rs64HdrLinearToSrgb(float c) {
-        return (c <= 0.0031308f) ? (c * 12.92f) : (1.055f * rs64HdrPow(c, 1.0f / 2.4f) - 0.055f);
+    inline float rs64HdrLinearToSdr(float c) {
+        return rs64HdrPow((c > 0.0f) ? c : 0.0f, 1.0f / 2.2f);
     }
 
     // Nits for an SDR linear luminance: exact paper-white SDR up to the knee (0.8 of white), above it a quadratic stretch that reaches the peak at white with boost 1.

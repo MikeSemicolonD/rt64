@@ -8,12 +8,12 @@ Texture2D<float4> gOverlay : register(t2);
 
 static const float3 Rec709Luma = float3(0.2126f, 0.7152f, 0.0722f);
 
-float3 SrgbToLinear(float3 c) {
-    return float3(rs64HdrSrgbToLinear(c.r), rs64HdrSrgbToLinear(c.g), rs64HdrSrgbToLinear(c.b));
+float3 SdrToLinear(float3 c) {
+    return float3(rs64HdrSdrToLinear(c.r), rs64HdrSdrToLinear(c.g), rs64HdrSdrToLinear(c.b));
 }
 
-float3 LinearToSrgb(float3 c) {
-    return float3(rs64HdrLinearToSrgb(c.r), rs64HdrLinearToSrgb(c.g), rs64HdrLinearToSrgb(c.b));
+float3 LinearToSdr(float3 c) {
+    return float3(rs64HdrLinearToSdr(c.r), rs64HdrLinearToSdr(c.g), rs64HdrLinearToSdr(c.b));
 }
 
 // Nits for a linear SDR colour: its luminance through the curve, hue kept, no channel past the peak.
@@ -38,7 +38,7 @@ float3 BandColour(int band) {
 
 float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET {
     const int3 px = int3(pos.xy, 0);
-    const float3 game = SrgbToLinear(gGame.Load(px).rgb);
+    const float3 game = SdrToLinear(gGame.Load(px).rgb);
     const float4 overlay = gOverlay.Load(px);
     const float paperWhite = gConstants.paperWhite;
     float3 nits = SceneNits(game, gConstants.boost);
@@ -64,11 +64,11 @@ float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET
     }
 
     // ImGui leaves premultiplied colour over a transparent clear.
-    nits = SrgbToLinear(overlay.rgb) * paperWhite + nits * (1.0f - overlay.a);
+    nits = SdrToLinear(overlay.rgb) * paperWhite + nits * (1.0f - overlay.a);
 
     if (gConstants.mode == 1) {
         return float4(nits / 80.0f, 1.0f);
     }
 
-    return float4(LinearToSrgb(saturate(nits / paperWhite)), 1.0f);
+    return float4(LinearToSdr(saturate(nits / paperWhite)), 1.0f);
 }
