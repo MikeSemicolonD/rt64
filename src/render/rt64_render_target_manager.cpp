@@ -85,6 +85,7 @@ namespace RT64 {
         this->colorTarget = colorTarget;
         this->depthTarget = depthTarget;
         this->framebufferKey = framebufferKey;
+        rs64EmissiveDepthRead.reset();
         
         colorTargetRevision = (colorTarget != nullptr) ? colorTarget->textureRevision : 0;
         depthTargetRevision = (depthTarget != nullptr) ? depthTarget->textureRevision : 0;

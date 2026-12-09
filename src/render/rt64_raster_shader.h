@@ -77,6 +77,10 @@ namespace RT64 {
         bool zUpd;
         bool cvgAdd;
         bool usesHDR;
+
+        // RS64 HDR: adds this draw's light (colour x blend factor) into the emissive target and leaves depth alone.
+        bool rs64Emissive = false;
+
         std::vector<RenderSpecConstant> specConstants;
         RenderMultisampling multisampling;
     };
@@ -105,6 +109,10 @@ namespace RT64 {
         static const uint64_t RasterPSLibraryHash;
 
         std::unique_ptr<RenderPipeline> pipelines[8];
+
+        // RS64 HDR emissive replay, by zCmp: see PipelineCreation::rs64Emissive.
+        std::unique_ptr<RenderPipeline> rs64EmissivePipelines[2];
+
         std::unique_ptr<RenderPipeline> postBlendDitherNoiseAddPipeline;
         std::unique_ptr<RenderPipeline> postBlendDitherNoiseSubPipeline;
         std::unique_ptr<RenderPipeline> postBlendDitherNoiseSubNegativePipeline;

@@ -1051,6 +1051,10 @@ namespace RT64 {
             }
         }
 
+        if ((fbStorage->colorTarget != nullptr) && (fbStorage->depthTarget != nullptr)) {
+            submitRS64Emissive(worker, framebuffer, fbStorage, rasterScene, descRealFbSet, depthState);
+        }
+
         // Mark targets for resolve.
         if (fbStorage->colorTarget != nullptr) {
             fbStorage->colorTarget->markForResolve();
@@ -1059,6 +1063,144 @@ namespace RT64 {
         if (fbStorage->depthTarget != nullptr) {
             fbStorage->depthTarget->markForResolve();
         }
+    }
+
+    static bool rs64EmissiveCall(const Workload *workload, const GameCall &call) {
+
+        using interop::Blender;
+
+        const interop::OtherMode otherMode = call.callDesc.otherMode;
+        const uint32_t cycleType = otherMode.cycleType();
+        if ((cycleType == G_CYC_COPY) || (cycleType == G_CYC_FILL)) {
+            return false;
+        }
+
+        const bool secondCycle = (cycleType == G_CYC_2CYCLE);
+        const uint32_t inputs = otherMode.blenderInputs();
+        if ((secondCycle || otherMode.forceBlend()) && (Blender::decodeInputM(inputs, secondCycle) == Blender::PM_FRAMEBUFFER_COLOR) && (Blender::decodeInputB(inputs, secondCycle) == Blender::B_ONE)) {
+            return true;
+        }
+
+        if ((workload == nullptr) || (call.callDesc.minWorldMatrix != call.callDesc.maxWorldMatrix)) {
+            return false;
+        }
+
+        const uint32_t transform = call.callDesc.minWorldMatrix;
+        auto listed = [transform](const std::vector<uint32_t> &list) {
+            return std::find(list.begin(), list.end(), transform) != list.end();
+        };
+
+        return listed(workload->rs64NoCast) || listed(workload->rs64NoCastCutout) || listed(workload->rs64EmissiveSprites) || (Blender::usesAlphaBlend(otherMode) && (listed(workload->rs64EmissiveXlu) || listed(workload->rs64HdrGlow)));
+    }
+
+    // Binds the colour target's emissive mask (with its depth, read-only) as the framebuffer, created on first use and cleared once per frame.
+    bool FramebufferRenderer::rs64BindEmissiveMask(RenderWorker *worker, RenderFramebufferStorage *fbStorage) {
+        RenderTarget *colorTarget = fbStorage->colorTarget;
+        colorTarget->rs64SetupEmissive(worker->device);
+        if ((colorTarget->rs64Emissive == nullptr) || (fbStorage->depthTarget == nullptr)) {
+            return false;
+        }
+
+        // The target can recreate its mask (and the depth its texture) without the storage being set up again: a framebuffer kept from before draws into the old texture.
+        const uint64_t maskRevision = colorTarget->rs64EmissiveRevision;
+        const uint64_t depthRevision = fbStorage->depthTarget->textureRevision;
+        if ((fbStorage->rs64EmissiveDepthRead == nullptr) || (fbStorage->rs64EmissiveDepthReadMask != maskRevision) || (fbStorage->rs64EmissiveDepthReadDepth != depthRevision)) {
+            RenderFramebufferDesc framebufferDesc;
+            const RenderTexture *maskPtr = colorTarget->rs64Emissive.get();
+            framebufferDesc.colorAttachments = &maskPtr;
+            framebufferDesc.colorAttachmentsCount = 1;
+            framebufferDesc.depthAttachment = fbStorage->depthTarget->texture.get();
+            framebufferDesc.depthAttachmentReadOnly = true;
+            fbStorage->rs64EmissiveDepthRead = worker->device->createFramebuffer(framebufferDesc);
+            fbStorage->rs64EmissiveDepthReadMask = maskRevision;
+            fbStorage->rs64EmissiveDepthReadDepth = depthRevision;
+        }
+
+        worker->commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(colorTarget->rs64Emissive.get(), RenderTextureLayout::COLOR_WRITE));
+        worker->commandList->setFramebuffer(fbStorage->rs64EmissiveDepthRead.get());
+        if (colorTarget->rs64EmissiveEpoch != rs64EmissiveEpoch) {
+            worker->commandList->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+            colorTarget->rs64EmissiveEpoch = rs64EmissiveEpoch;
+        }
+
+        return true;
+    }
+
+    // Replays the scene's emissive draws (InstanceDrawCall::rs64Emissive) into the colour target's emissive mask, which the HDR encode lifts above paper white.
+    // shortcut: a target drawn only without depth keeps last frame's mask, fine while every 3D scene has depth.
+    void FramebufferRenderer::submitRS64Emissive(RenderWorker *worker, const Framebuffer &framebuffer, RenderFramebufferStorage *fbStorage, const RasterScene &rasterScene, RenderDescriptorSet *descRealFbSet, bool &depthState) {
+        if ((rs64EmissivePipelines[0] == nullptr) || (rs64EmissivePipelines[1] == nullptr) || textureSlots || (rs64lights::hdrConfig().request.load() == 0)) {
+            return;
+        }
+
+        RenderTarget *colorTarget = fbStorage->colorTarget;
+        bool anyAdditive = false;
+        for (uint32_t i : rasterScene.instanceIndices) {
+            const InstanceDrawCall &drawCall = instanceDrawCallVector[i];
+            const bool triangles = (drawCall.type == InstanceDrawCall::Type::IndexedTriangles) || (drawCall.type == InstanceDrawCall::Type::RawTriangles) || (drawCall.type == InstanceDrawCall::Type::RegularRect);
+            if (triangles && !drawCall.rs64TerrainAnchor && !drawCall.triangles.scissor.isEmpty() && drawCall.rs64Emissive) {
+                anyAdditive = true;
+                break;
+            }
+        }
+
+        const bool stale = (colorTarget->rs64Emissive != nullptr) && (colorTarget->rs64EmissiveEpoch != rs64EmissiveEpoch);
+        if (!anyAdditive && !stale) {
+            return;
+        }
+
+        submitDepthAccess(worker, fbStorage, true, depthState);
+        if (!rs64BindEmissiveMask(worker, fbStorage)) {
+            return;
+        }
+
+        // The RT passes recorded since the scene's draws leave their own layout, descriptor sets and viewport bound.
+        worker->commandList->setGraphicsPipelineLayout(rendererPipelineLayout);
+        worker->commandList->setGraphicsDescriptorSet(descCommonSet->get(), 0);
+        worker->commandList->setGraphicsDescriptorSet(descTextureSet->get(), 1);
+        worker->commandList->setGraphicsDescriptorSet(descTextureSet->get(), 2);
+        worker->commandList->setGraphicsDescriptorSet(depthState ? descRealFbSet : framebuffer.descDummyFbSet->get(), 3);
+
+        // A slightly nearer depth range: the replayed glow must not lose the depth test against its own surface.
+        RenderViewport viewport = framebuffer.viewport;
+        viewport.maxDepth = 0.999f;
+        worker->commandList->setViewports(viewport);
+
+        interop::RasterParams rasterParams;
+        for (uint32_t i : rasterScene.instanceIndices) {
+            const InstanceDrawCall &drawCall = instanceDrawCallVector[i];
+            const bool indexed = (drawCall.type == InstanceDrawCall::Type::IndexedTriangles);
+            const bool raw = (drawCall.type == InstanceDrawCall::Type::RawTriangles) || (drawCall.type == InstanceDrawCall::Type::RegularRect);
+            const auto &triangles = drawCall.triangles;
+            if ((!indexed && !raw) || drawCall.rs64TerrainAnchor || triangles.scissor.isEmpty() || !drawCall.rs64Emissive) {
+                continue;
+            }
+
+            if (indexed) {
+                worker->commandList->setVertexBuffers(0, indexedVertexViews.data(), uint32_t(indexedVertexViews.size()), vertexInputSlots.data());
+                worker->commandList->setIndexBuffer(triangles.vertexTestZ ? &testZIndexBufferView : &indexBufferView);
+            }
+            else {
+                worker->commandList->setVertexBuffers(0, rawVertexViews.data(), uint32_t(rawVertexViews.size()), vertexInputSlots.data());
+                worker->commandList->setIndexBuffer(nullptr);
+            }
+
+            worker->commandList->setScissors(triangles.scissor);
+            worker->commandList->setPipeline(rs64EmissivePipelines[triangles.shaderDesc.otherMode.zCmp() ? 1 : 0]);
+            rasterParams.renderIndex = i;
+            rasterParams.useVertexRenderIndex = 0;
+            rasterParams.screenScale = triangles.screenScale;
+            rasterParams.screenOffset = triangles.screenOffset;
+            worker->commandList->setGraphicsPushConstants(0, &rasterParams);
+            if (indexed) {
+                worker->commandList->drawIndexedInstanced(triangles.faceCount * 3, 1, triangles.indexStart, 0, 0);
+            }
+            else {
+                worker->commandList->drawInstanced(triangles.faceCount * 3, 1, triangles.indexStart, 0);
+            }
+        }
+
+        worker->commandList->setFramebuffer(fbStorage->colorWriteDepthRead.get());
     }
 
     void FramebufferRenderer::updateMultisampling() {
@@ -1906,6 +2048,8 @@ namespace RT64 {
         postBlendDitherNoiseAddPipeline = rasterShaderUber->postBlendDitherNoiseAddPipeline.get();
         postBlendDitherNoiseSubPipeline = rasterShaderUber->postBlendDitherNoiseSubPipeline.get();
         postBlendDitherNoiseSubNegativePipeline = rasterShaderUber->postBlendDitherNoiseSubNegativePipeline.get();
+        rs64EmissivePipelines[0] = rasterShaderUber->rs64EmissivePipelines[0].get();
+        rs64EmissivePipelines[1] = rasterShaderUber->rs64EmissivePipelines[1].get();
 
         // Make a new render target draw call.
         RenderTargetDrawCall &targetDrawCall = framebuffer.renderTargetDrawCall;
@@ -2166,6 +2310,7 @@ namespace RT64 {
                 renderIndicesVector.push_back(renderIndices);
                 instanceDrawCall.rs64TerrainAnchor = (p.curWorkload != nullptr) && (call.callDesc.callIndex == p.curWorkload->rs64TerrainPass.anchorCall) && proj.usesViewport();
                 instanceDrawCall.rs64TerrainClearDepth = instanceDrawCall.rs64TerrainAnchor && !call.callDesc.otherMode.zCmp();
+                instanceDrawCall.rs64Emissive = rs64EmissiveCall(p.curWorkload, call);
                 if (instanceDrawCall.rs64TerrainAnchor) {
                     setRS64TerrainAnchor(p, call, fbParams.resolution);
                 }

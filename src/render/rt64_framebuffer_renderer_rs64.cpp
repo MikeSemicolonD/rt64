@@ -1580,6 +1580,19 @@ namespace RT64 {
                 worker->commandList->drawInstanced(3, 1, 0, 0);
             }
 
+            // HDR output: the sun visibility into the emissive mask's alpha, so sunlit ground rises above the shade.
+            RenderFramebufferStorage *fbStorage = targetDrawCall.fbStorage;
+            if (!framebuffer.rs64.shadowsDebug && (rs64lights::hdrConfig().request.load() != 0) && rs64BindEmissiveMask(worker, fbStorage)) {
+                worker->commandList->setViewports(v);
+                worker->commandList->setScissors(sc);
+                worker->commandList->setPipeline(shaderLibrary->rs64ShadowBlurSun.pipeline.get());
+                worker->commandList->setGraphicsPipelineLayout(shaderLibrary->rs64ShadowBlurSun.pipelineLayout.get());
+                worker->commandList->setGraphicsDescriptorSet(framebuffer.rs64.blurVSet->get(), 0);
+                worker->commandList->drawInstanced(3, 1, 0, 0);
+                fbStorage->colorTarget->rs64SunEpoch = rs64EmissiveEpoch;
+                worker->commandList->setFramebuffer(fbStorage->colorWriteDepthRead.get());
+            }
+
             rs64TimingMark(worker, RS64TimeBlur);
             return;
         }

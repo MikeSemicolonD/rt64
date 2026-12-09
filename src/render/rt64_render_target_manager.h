@@ -53,6 +53,12 @@ namespace RT64 {
         RenderTarget *depthTarget = nullptr;
         std::unique_ptr<RenderFramebuffer> colorDepthWrite;
         std::unique_ptr<RenderFramebuffer> colorWriteDepthRead;
+
+        // RS64 HDR: the colour target's emissive texture with this depth read-only, made on first use.
+        std::unique_ptr<RenderFramebuffer> rs64EmissiveDepthRead;
+        uint64_t rs64EmissiveDepthReadMask = 0;
+        uint64_t rs64EmissiveDepthReadDepth = 0;
+
         uint64_t colorTargetRevision = 0;
         uint64_t depthTargetRevision = 0;
 

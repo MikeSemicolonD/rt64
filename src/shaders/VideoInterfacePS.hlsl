@@ -39,7 +39,7 @@ float4 SampleInput(float2 uv) {
     }
     float4 gammaCorrectedColor = pow(sampledColor, gConstants.gamma);
     gammaCorrectedColor.rgb *= max(1.0f - outsideBorder.x - outsideBorder.y, 0.0f);
-    gammaCorrectedColor.a = 1.0f;
+    gammaCorrectedColor.a = (gConstants.keepAlpha != 0u) ? sampledColor.a : 1.0f;
     return gammaCorrectedColor;
 }
 

@@ -7,6 +7,11 @@
 #define RS64_BLUR_V
 #endif
 
+// So is the HDR sun pass: the blurred sun visibility into the emissive mask's alpha.
+#ifdef RS64_BLUR_SUN
+#define RS64_BLUR_V
+#endif
+
 ConstantBuffer<RS64ShadowBlurCB> gBlur : register(b0);
 Texture2D<float> gDepth : register(t1);
 Texture2D<float4> gMask : register(t2);
@@ -120,7 +125,13 @@ BlurOut PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) {
         ao = sum.y / wsum;
         ind = isum / wsum;
     }
-#ifdef RS64_BLUR_WATER
+#if defined(RS64_BLUR_SUN)
+    // Alpha only: how much sun the surface gets, which the HDR output lifts above the shade. Full shade keeps 1/255 so only the sky reads the cleared 0.
+    if (dc >= 1.0e29f) {
+        discard;
+    }
+    return float4(0.0f, 0.0f, 0.0f, max(1.0f - saturate(s), 1.0f / 255.0f));
+#elif defined(RS64_BLUR_WATER)
     // Additive (ONE, ONE) after the compose: the reflection's R * F, unshadowed, since what the water reflects stays lit in a shadow on it.
     return float4(ind.rgb, 0.0f);
 #elif defined(RS64_BLUR_V)

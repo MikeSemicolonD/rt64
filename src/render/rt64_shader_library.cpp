@@ -32,6 +32,7 @@
 #   include "shaders/RS64ShadowBlurPS.hlsl.spirv.h"
 #   include "shaders/RS64ShadowBlurVPS.hlsl.spirv.h"
 #   include "shaders/RS64ShadowBlurWaterPS.hlsl.spirv.h"
+#   include "shaders/RS64ShadowBlurSunPS.hlsl.spirv.h"
 #   include "shaders/RS64ShadowTemporalPS.hlsl.spirv.h"
 #   include "shaders/RS64WaterMirrorPS.hlsl.spirv.h"
 #   include "shaders/RS64WaterMirrorNegPS.hlsl.spirv.h"
@@ -105,6 +106,7 @@
 #   include "shaders/RS64ShadowBlurPS.hlsl.dxil.h"
 #   include "shaders/RS64ShadowBlurVPS.hlsl.dxil.h"
 #   include "shaders/RS64ShadowBlurWaterPS.hlsl.dxil.h"
+#   include "shaders/RS64ShadowBlurSunPS.hlsl.dxil.h"
 #   include "shaders/RS64ShadowTemporalPS.hlsl.dxil.h"
 #   include "shaders/RS64WaterMirrorPS.hlsl.dxil.h"
 #   include "shaders/RS64WaterMirrorNegPS.hlsl.dxil.h"
@@ -1337,6 +1339,14 @@ namespace RT64 {
             compDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
             compDesc.pipelineLayout = rs64ShadowBlurVDebug.pipelineLayout.get();
             rs64ShadowBlurVDebug.pipeline = device->createGraphicsPipeline(compDesc);
+
+            // HDR sun visibility into the emissive mask's alpha (same format and samples as the colour target), its glow rgb kept.
+            std::unique_ptr<RenderShader> blurSunShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowBlurSunPSBlobDXIL, RS64ShadowBlurSunPSBlobSPIRV, RS64ShadowBlurSunPSBlobSPIRV, "PSMain", shaderFormat));
+            rs64ShadowBlurSun.pipelineLayout = blurLayout();
+            compDesc.pixelShader = blurSunShader.get();
+            compDesc.renderTargetBlend[0].renderTargetWriteMask = uint8_t(RenderColorWriteEnable::ALPHA);
+            compDesc.pipelineLayout = rs64ShadowBlurSun.pipelineLayout.get();
+            rs64ShadowBlurSun.pipeline = device->createGraphicsPipeline(compDesc);
 
             // Horizon mirror after the view's late draws: the signed difference as an add (dst + src) and a reverse subtract (dst - src), alpha kept.
             RS64WaterMirrorDescriptorSet mirrorSet;

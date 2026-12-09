@@ -5,6 +5,7 @@
 [[vk::push_constant]] ConstantBuffer<RS64HdrCB> gConstants : register(b0);
 Texture2D<float4> gGame : register(t1);
 Texture2D<float4> gOverlay : register(t2);
+Texture2D<float4> gEmissive : register(t3);
 
 static const float3 Rec709Luma = float3(0.2126f, 0.7152f, 0.0722f);
 
@@ -41,7 +42,28 @@ float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET
     const float3 game = SdrToLinear(gGame.Load(px).rgb);
     const float4 overlay = gOverlay.Load(px);
     const float paperWhite = gConstants.paperWhite;
-    float3 nits = SceneNits(game, gConstants.boost);
+    // The boost lifts sunlit surfaces (the shadow pass's sun visibility in the emissive alpha) above the shade and the sky (alpha 0) by half as much.
+    // Without sun data (no RT shadows, SSAA) it stretches every highlight.
+    const float4 mask = gEmissive.Load(px);
+    float3 nits;
+    if (gConstants.sunLit != 0u) {
+        const float sun = mask.a;
+        const float sunBoost = gConstants.boost * sun;
+        const float sunGain = (sun > 0.0f) ? (1.0f + 2.0f * sunBoost) : (1.0f + gConstants.boost);
+
+        // A glow takes the sky's fixed gain, not the sun or RT shadow of the surface behind it, which changes from frame to frame.
+        const float glow = saturate(max(mask.r, max(mask.g, mask.b)) * 8.0f);
+        nits = SceneNits(game * lerp(sunGain, 1.0f + gConstants.boost, glow), 0.0f);
+    }
+    else {
+        nits = SceneNits(game, gConstants.boost);
+    }
+
+    // Self-lit draws (lasers, glows) rise toward the peak by their own light; a glow card's faint edges get none, or its whole quad shows.
+    // Capped by the final picture: a fade or HUD drawn over the glow afterwards dims it too.
+    const float3 emissive = min(SdrToLinear(mask.rgb), game);
+    const float emissiveCore = saturate((max(emissive.r, max(emissive.g, emissive.b)) - 0.1f) / 0.4f);
+    nits = min(nits + emissive * emissiveCore * max(gConstants.peak - paperWhite, 0.0f), max(gConstants.peak, paperWhite));
 
     if (gConstants.debugView == 1) {
         const float lum = dot(nits, Rec709Luma);

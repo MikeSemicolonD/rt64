@@ -725,6 +725,7 @@ namespace RT64 {
         this->ext = ext;
 
         viRenderer = std::make_unique<VIRenderer>();
+        emissiveViRenderer = std::make_unique<VIRenderer>();
 
         presentThreadRunning = true;
         presentThread = new std::thread(&PresentQueue::threadLoop, this);
@@ -1285,14 +1286,19 @@ namespace RT64 {
                     if ((hdrGameTexture == nullptr) || (hdrWidth != width) || (hdrHeight != height)) {
                         hdrGameFramebuffer.reset();
                         hdrOverlayFramebuffer.reset();
+                        hdrEmissiveFramebuffer.reset();
                         hdrGameTexture = ext.device->createTexture(RenderTextureDesc::ColorTarget(width, height, SwapChainFormat));
                         hdrGameTexture->setName("HDR Game Layer");
                         hdrOverlayTexture = ext.device->createTexture(RenderTextureDesc::ColorTarget(width, height, SwapChainFormat));
                         hdrOverlayTexture->setName("HDR Overlay Layer");
+                        hdrEmissiveTexture = ext.device->createTexture(RenderTextureDesc::ColorTarget(width, height, SwapChainFormat));
+                        hdrEmissiveTexture->setName("HDR Emissive Layer");
                         const RenderTexture *gameTarget = hdrGameTexture.get();
                         const RenderTexture *overlayTarget = hdrOverlayTexture.get();
+                        const RenderTexture *emissiveTarget = hdrEmissiveTexture.get();
                         hdrGameFramebuffer = ext.device->createFramebuffer(RenderFramebufferDesc(&gameTarget, 1));
                         hdrOverlayFramebuffer = ext.device->createFramebuffer(RenderFramebufferDesc(&overlayTarget, 1));
+                        hdrEmissiveFramebuffer = ext.device->createFramebuffer(RenderFramebufferDesc(&emissiveTarget, 1));
                         hdrWidth = width;
                         hdrHeight = height;
                     }
@@ -1351,7 +1357,23 @@ namespace RT64 {
                     commandList->drawInstanced(3, 1, 0, 0);
                 }
 
+                bool sunLit = false;
                 if (hdrPath) {
+                    commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(hdrEmissiveTexture.get(), RenderTextureLayout::COLOR_WRITE));
+                    commandList->setFramebuffer(hdrEmissiveFramebuffer.get());
+                    commandList->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+
+                    // shortcut: a downsampled target (SSAA) shows no emissive light, add a downsample of the mask if SSAA users want it.
+                    RenderTexture *emissive = ((renderParams.texture != nullptr) && (colorTarget->downsampleMultiplier <= 1)) ? colorTarget->rs64EmissiveForPresent(commandList) : nullptr;
+                    if (emissive != nullptr) {
+                        sunLit = (colorTarget->rs64SunEpoch == colorTarget->rs64EmissiveEpoch);
+                        VIRenderer::RenderParams emissiveParams = renderParams;
+                        emissiveParams.texture = emissive;
+                        emissiveParams.keepAlpha = true;
+                        commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(emissive, RenderTextureLayout::SHADER_READ));
+                        emissiveViRenderer->render(emissiveParams);
+                    }
+
                     commandList->setFramebuffer(overlayFramebuffer);
                     commandList->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
                 }
@@ -1372,9 +1394,10 @@ namespace RT64 {
                             hdrDescriptorSet = std::make_unique<RS64HdrEncodeDescriptorSet>(ext.device);
                         }
 
-                        commandList->barriers(RenderBarrierStage::GRAPHICS, { RenderTextureBarrier(hdrGameTexture.get(), RenderTextureLayout::SHADER_READ), RenderTextureBarrier(hdrOverlayTexture.get(), RenderTextureLayout::SHADER_READ) });
+                        commandList->barriers(RenderBarrierStage::GRAPHICS, { RenderTextureBarrier(hdrGameTexture.get(), RenderTextureLayout::SHADER_READ), RenderTextureBarrier(hdrOverlayTexture.get(), RenderTextureLayout::SHADER_READ), RenderTextureBarrier(hdrEmissiveTexture.get(), RenderTextureLayout::SHADER_READ) });
                         hdrDescriptorSet->setTexture(hdrDescriptorSet->gGame, hdrGameTexture.get(), RenderTextureLayout::SHADER_READ);
                         hdrDescriptorSet->setTexture(hdrDescriptorSet->gOverlay, hdrOverlayTexture.get(), RenderTextureLayout::SHADER_READ);
+                        hdrDescriptorSet->setTexture(hdrDescriptorSet->gEmissive, hdrEmissiveTexture.get(), RenderTextureLayout::SHADER_READ);
 
                         interop::RS64HdrCB hdrConstants;
                         hdrConstants.paperWhite = hdr.paperWhite.load();
@@ -1384,6 +1407,7 @@ namespace RT64 {
                         hdrConstants.debugView = uint32_t(hdr.debugView.load());
                         hdrConstants.splitX = 0.5f;
                         hdrConstants.invTarget = { 1.0f / float(hdrWidth), 1.0f / float(hdrHeight) };
+                        hdrConstants.sunLit = sunLit ? 1u : 0u;
 
                         const ShaderRecord &hdrShader = ext.shaderLibrary->rs64HdrEncode[hdrMode];
                         commandList->setFramebuffer(swapChainFramebuffer);

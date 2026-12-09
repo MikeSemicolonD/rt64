@@ -2,6 +2,7 @@
 // RT64
 //
 
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 #include "rt64_state.h"
@@ -1207,9 +1208,11 @@ namespace RT64 {
         emissiveMeshes.clear();
         emissiveTranslucent.clear();
         for (const auto &it : lightsLibrary.presetMap) {
-            if (it.second.enabled && it.second.emissive && !it.second.mesh.empty() && it.second.appliesTo(presetLevel)) {
+            // A mesh preset that places lights (an engine exhaust, a lamp) glows in its translucent draws for the HDR output only (2), without an emissive flag of its own.
+            const bool placesLights = std::any_of(it.second.lightMap.begin(), it.second.lightMap.end(), [](const auto &l) { return l.second.enabled; });
+            if (it.second.enabled && (it.second.emissive || placesLights) && !it.second.mesh.empty() && it.second.appliesTo(presetLevel)) {
                 emissiveMeshes.push_back(it.second.mesh);
-                emissiveTranslucent.push_back(it.second.translucentOnly ? 1 : 0);
+                emissiveTranslucent.push_back(!it.second.emissive ? 2 : (it.second.translucentOnly ? 1 : 0));
             }
 
             if (it.second.enabled && (it.second.hazeAmount > 0.0f) && (it.second.hazeRange > 0.0f) && it.second.appliesTo(presetLevel)) {
@@ -1820,6 +1823,7 @@ namespace RT64 {
 
                 // Record all setup previous to drawing any of the recorded framebuffers.
                 framebufferRenderer->endFramebuffers(ext.framebufferGraphicsWorker, &workload.drawBuffers, &workload.outputBuffers, false);
+                framebufferRenderer->rs64EmissiveEpoch = workload.presentId + 1;
                 framebufferRenderer->recordSetup(ext.framebufferGraphicsWorker, bufferUploaders, queuedProcessor, nullptr, &workload.outputBuffers, false);
 
                 // Record the command list for the framebuffer pairs.

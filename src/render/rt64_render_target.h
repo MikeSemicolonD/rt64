@@ -39,6 +39,16 @@ namespace RT64 {
         uint32_t width = 0;
         uint32_t height = 0;
         uint64_t textureRevision = 0;
+
+        // RS64 HDR: the light this frame's effect draws added (lasers, glows), made on first use and cleared by the first recording of each frame.
+        std::unique_ptr<RenderTexture> rs64Emissive;
+        std::unique_ptr<RenderTexture> rs64EmissiveResolved;
+        uint64_t rs64EmissiveEpoch = 0;
+        uint64_t rs64EmissiveRevision = 0;
+
+        // The epoch whose shadow pass wrote sun visibility into rs64Emissive alpha.
+        uint64_t rs64SunEpoch = 0;
+
         Framebuffer::Type type = Framebuffer::Type::None;
         hlslpp::float2 resolutionScale = { 1.0f, 1.0f };
 
@@ -72,6 +82,10 @@ namespace RT64 {
         bool usesResolve() const;
         RenderTexture *getResolvedTexture() const;
         RenderTextureView *getResolvedTextureView() const;
+        void rs64SetupEmissive(RenderDevice *device);
+
+        // The emissive light ready to sample (resolved when multisampled), or null when no effect drew into this target.
+        RenderTexture *rs64EmissiveForPresent(RenderCommandList *commandList);
         bool isEmpty() const;
         static void computeScaledSize(uint32_t nativeWidth, uint32_t nativeHeight, hlslpp::float2 resolutionScale, uint32_t &scaledWidth, uint32_t &scaledHeight, uint32_t &misalignmentX);
         static hlslpp::float2 computeFixedResolutionScale(uint32_t nativeWidth, hlslpp::float2 resolutionScale);

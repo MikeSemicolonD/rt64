@@ -121,6 +121,7 @@ namespace RT64 {
         pushConstants.textureResolution = { float(p.textureWidth), float(p.textureHeight) };
         pushConstants.gamma = (s_gamma > 0.0f) ? s_gamma : p.vi->gamma();
         pushConstants.viFilter = s_viFilter;
+        pushConstants.keepAlpha = p.keepAlpha ? 1u : 0u;
         // Inset = (overscan native columns) * texels-per-native + half a texel. The +0.5 guard makes
         // the linear tap land on the last texel of the KEPT region instead of blending back into the
         // stale outer column (a plain 1-native-px inset still bleeds ~half the garbage through).

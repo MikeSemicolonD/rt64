@@ -17,6 +17,7 @@ namespace interop {
         uint debugView;
         float splitX;
         float2 invTarget;
+        uint sunLit;
     };
 
 #ifdef HLSL_CPU

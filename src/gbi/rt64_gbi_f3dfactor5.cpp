@@ -2230,7 +2230,8 @@ namespace RT64 {
                 reg.emissive[i] = 0;
                 for (size_t m = 0; m < state->rs64EmissiveMeshes.size(); m++) {
                     if (PresetLights::meshMatches(state->rs64EmissiveMeshes[m], reg.names[i])) {
-                        reg.emissive[i] = ((m < state->rs64EmissiveTranslucent.size()) && state->rs64EmissiveTranslucent[m]) ? 3 : 1;
+                        const uint8_t kind = (m < state->rs64EmissiveTranslucent.size()) ? state->rs64EmissiveTranslucent[m] : 0;
+                        reg.emissive[i] = (kind == 2) ? 4 : ((kind == 1) ? 3 : 1);
                         if (rs64lights::config().log) {
                             std::fprintf(stderr, "[rt-lights] emissive mesh %s\n", reg.names[i].c_str());
                         }
@@ -2251,6 +2252,10 @@ namespace RT64 {
             const auto it = reg.chunkMesh.find(target & 0x00FFFFFFu);
             // A stale mesh's registered chunks belong to whatever reused that memory (a collected pickup's light stuck to the player's craft).
             if ((it == reg.chunkMesh.end()) || reg.stale[it->second]) {
+                return;
+            }
+            // The marks follow the mesh the part's modelview load named, as its key does: a chunk shared with another mesh dropped the engine glow every other frame.
+            if (!s_pending_mesh.empty() && (s_pending_mesh_task == state->displayListCounter) && (s_pending_mesh_src == "node")) {
                 return;
             }
             s_pending_nocast = f5_mesh_nocast(state, reg, it->second);
@@ -3554,7 +3559,10 @@ namespace RT64 {
                     }
                 }
                 // Laser bolts (pure light) and light-source glow cards never cast; a torpedo body does.
-                if ((s_pending_nocast != 0) && rs64lights::sceneCaptureEnabled(rs64lights::config())) {
+                if (s_pending_nocast == 4) {
+                    state->ext.workloadQueue->workloads[state->ext.workloadQueue->writeCursor].rs64HdrGlow.push_back(state->rsp->curTransformIndex);
+                }
+                else if ((s_pending_nocast != 0) && rs64lights::sceneCaptureEnabled(rs64lights::config())) {
                     Workload &wl = state->ext.workloadQueue->workloads[state->ext.workloadQueue->writeCursor];
                     auto &marked = (s_pending_nocast == 1) ? wl.rs64NoCast : ((s_pending_nocast == 3) ? wl.rs64EmissiveXlu : wl.rs64NoCastCutout);
                     marked.push_back(state->rsp->curTransformIndex);
@@ -3798,7 +3806,12 @@ namespace RT64 {
                         const std::string spriteKey = f5_sprite_key(state);
                         const bool presetLit = f5_push_sprite_presets(state, spriteKey, w1, spriteSize * modelScale, at);
                         rs64lights::Candidate lc;
-                        if (!presetLit && rs64lights::spriteLight(w1, spriteSize * modelScale, rs64lights::config().spriteRadius, rs64lights::config().spriteRadiusMax, lc)) {
+                        const bool autoLit = !presetLit && rs64lights::spriteLight(w1, spriteSize * modelScale, rs64lights::config().spriteRadius, rs64lights::config().spriteRadiusMax, lc);
+                        if (s_sprite_xform && (presetLit || autoLit)) {
+                            state->ext.workloadQueue->workloads[state->ext.workloadQueue->writeCursor].rs64EmissiveSprites.push_back(at.transformIndex);
+                        }
+
+                        if (autoLit) {
                             lc.transformIndex = at.transformIndex;
                             std::copy(at.local, at.local + 3, lc.local);
                             lc.priority = rs64lights::PrioritySprite;

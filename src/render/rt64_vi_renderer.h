@@ -39,6 +39,8 @@ namespace RT64 {
             uint32_t targetHeight = 0;
             // Fill the target and crop the overflow instead of fitting inside it (the window's view of a VR eye).
             bool cover = false;
+            // Keep the input alpha instead of writing an opaque picture.
+            bool keepAlpha = false;
         };
 
         VIRenderer();

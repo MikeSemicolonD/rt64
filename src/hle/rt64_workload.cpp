@@ -40,6 +40,8 @@ namespace RT64 {
         rs64NoCast.clear();
         rs64NoCastCutout.clear();
         rs64EmissiveXlu.clear();
+        rs64EmissiveSprites.clear();
+        rs64HdrGlow.clear();
         rs64Craft.clear();
         rs64CastOnly.clear();
         rs64Rebase.clear();

@@ -28,6 +28,9 @@ namespace RT64 {
         // The game draws its terrain without a depth compare (only writing depth), which stands in for a depth clear: the pass clears depth first.
         bool rs64TerrainClearDepth = false;
 
+        // Light the HDR output lifts above paper white: additive blends and the RT lights' self-lit transforms (laser bolts, glow cards, emissive translucents).
+        bool rs64Emissive = false;
+
         union {
             struct {
                 uint32_t hitGroupIndex;

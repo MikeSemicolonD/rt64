@@ -61,6 +61,8 @@ namespace RT64 {
         std::unique_ptr<RenderFramebuffer> hdrGameFramebuffer;
         std::unique_ptr<RenderTexture> hdrOverlayTexture;
         std::unique_ptr<RenderFramebuffer> hdrOverlayFramebuffer;
+        std::unique_ptr<RenderTexture> hdrEmissiveTexture;
+        std::unique_ptr<RenderFramebuffer> hdrEmissiveFramebuffer;
         std::unique_ptr<RS64HdrEncodeDescriptorSet> hdrDescriptorSet;
         uint32_t hdrWidth = 0;
         uint32_t hdrHeight = 0;
@@ -72,6 +74,7 @@ namespace RT64 {
         std::unique_ptr<RenderCommandSemaphore> acquiredSemaphore;
         std::vector<std::unique_ptr<RenderCommandSemaphore>> drawSemaphores;
         std::unique_ptr<VIRenderer> viRenderer;
+        std::unique_ptr<VIRenderer> emissiveViRenderer;
         std::unique_ptr<Inspector> inspector;
         ProfilingTimer presentProfiler = ProfilingTimer(120);
         Timestamp presentTimestamp;

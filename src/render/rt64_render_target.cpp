@@ -51,6 +51,41 @@ namespace RT64 {
         textureResolveDescSet.reset();
         filterDescSet.reset();
         fbWriteDescSet.reset();
+        rs64Emissive.reset();
+        rs64EmissiveResolved.reset();
+        rs64EmissiveEpoch = 0;
+        rs64SunEpoch = 0;
+    }
+
+    void RenderTarget::rs64SetupEmissive(RenderDevice *device) {
+        if ((rs64Emissive != nullptr) || (width == 0) || (height == 0)) {
+            return;
+        }
+
+        RenderClearValue clearValue = RenderClearValue::Color(RenderColor(0.0f, 0.0f, 0.0f, 0.0f), format);
+        rs64Emissive = device->createTexture(RenderTextureDesc::ColorTarget(width, height, format, multisampling, &clearValue));
+        rs64Emissive->setName("HDR Emissive #" + std::to_string(addressForName));
+        rs64EmissiveRevision++;
+
+        if (multisampling.sampleCount > 1) {
+            rs64EmissiveResolved = device->createTexture(RenderTextureDesc::ColorTarget(width, height, format, RenderMultisampling(), &clearValue));
+            rs64EmissiveResolved->setName("HDR Emissive Resolved #" + std::to_string(addressForName));
+        }
+    }
+
+    RenderTexture *RenderTarget::rs64EmissiveForPresent(RenderCommandList *commandList) {
+        if (rs64Emissive == nullptr) {
+            return nullptr;
+        }
+
+        if (rs64EmissiveResolved == nullptr) {
+            return rs64Emissive.get();
+        }
+
+        commandList->barriers(RenderBarrierStage::COPY, { RenderTextureBarrier(rs64Emissive.get(), RenderTextureLayout::RESOLVE_SOURCE), RenderTextureBarrier(rs64EmissiveResolved.get(), RenderTextureLayout::RESOLVE_DEST) });
+        commandList->resolveTexture(rs64EmissiveResolved.get(), rs64Emissive.get());
+
+        return rs64EmissiveResolved.get();
     }
 
     bool RenderTarget::resize(RenderWorker *worker, uint32_t newWidth, uint32_t newHeight) {

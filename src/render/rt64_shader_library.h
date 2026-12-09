@@ -54,6 +54,7 @@ namespace RT64 {
         ShaderRecord rs64ShadowBlurV;
         ShaderRecord rs64ShadowBlurVDebug;
         ShaderRecord rs64ShadowBlurWater;
+        ShaderRecord rs64ShadowBlurSun;
         ShaderRecord rs64ShadowTemporal;
         ShaderRecord rs64WaterMirror;
         ShaderRecord rs64WaterMirrorNeg;

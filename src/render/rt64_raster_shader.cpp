@@ -371,6 +371,17 @@ namespace RT64 {
             targetBlend.dstBlendAlpha = RenderBlend::ONE;
         }
 
+        if (c.rs64Emissive) {
+            targetBlend.blendEnabled = true;
+            targetBlend.srcBlend = RenderBlend::SRC1_ALPHA;
+            targetBlend.dstBlend = RenderBlend::ONE;
+            targetBlend.srcBlendAlpha = RenderBlend::ZERO;
+            targetBlend.dstBlendAlpha = RenderBlend::ONE;
+            pipelineDesc.depthEnabled = c.zCmp;
+            pipelineDesc.depthFunction = RenderComparisonFunction::LESS_EQUAL;
+            pipelineDesc.depthWriteEnabled = false;
+        }
+
         return c.device->createGraphicsPipeline(pipelineDesc);
     }
     
@@ -514,6 +525,16 @@ namespace RT64 {
             threadIndex = (threadIndex + 1) % threadCount;
         }
 
+        for (uint32_t i = 0; (pipelineCount > 0) && (i < 2); i++) {
+            creation.zCmp = (i != 0);
+            creation.zUpd = false;
+            creation.cvgAdd = false;
+            creation.rs64Emissive = true;
+            threadIndex %= uint32_t(pipelineThreadCreations.size());
+            pipelineThreadCreations[threadIndex].emplace_back(creation);
+            threadIndex++;
+        }
+
         // Spawn the threads that will compile all the pipelines.
         pipelineThreads.clear();
         pipelineThreads.resize(pipelineThreadCreations.size());
@@ -601,6 +622,11 @@ namespace RT64 {
         }
 
         for (const PipelineCreation &creation : pipelineThreadCreations[threadIndex]) {
+            if (creation.rs64Emissive) {
+                rs64EmissivePipelines[creation.zCmp ? 1 : 0] = RasterShader::createPipeline(creation);
+                continue;
+            }
+
             uint32_t pipelineIndex = pipelineStateIndex(creation.zCmp, creation.zUpd, creation.cvgAdd);
 
             if (pipelineIndex == 0) {

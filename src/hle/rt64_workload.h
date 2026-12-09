@@ -244,6 +244,10 @@ namespace RT64 {
         std::vector<uint32_t> rs64NoCastCutout;
         // translucentOnly emissive presets: these transforms' translucent draws are self-lit; their opaque draws still cast.
         std::vector<uint32_t> rs64EmissiveXlu;
+        // Effect sprites with their own transform that put out light (a sprite preset or the automatic sprite light): the HDR output lifts them as emissive.
+        std::vector<uint32_t> rs64EmissiveSprites;
+        // Meshes a light preset places lights on (engine exhausts): only the HDR output lifts their translucent draws, the RT passes shade them as usual.
+        std::vector<uint32_t> rs64HdrGlow;
         // Flying craft transforms (rs64lights::movingCraft): they cast every frame but stay out of the history snapshots.
         std::vector<uint32_t> rs64Craft;
         // Triangles the RSP clipper dropped as wholly outside the view, kept for the shadow casters while RT shadows are on.

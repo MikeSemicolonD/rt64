@@ -98,6 +98,11 @@ namespace RT64 {
         uint32_t interleavedRastersCount = 0;
         BufferPair frameParamsBuffer;
         RenderPipelineLayout *rendererPipelineLayout = nullptr;
+
+        // RS64 HDR emissive replay: the ubershader's two pipelines (by zCmp) and this recording's frame (see RenderTarget::rs64Emissive).
+        const RenderPipeline *rs64EmissivePipelines[2] = {};
+        uint64_t rs64EmissiveEpoch = 0;
+
         RenderPipeline *postBlendDitherNoiseAddPipeline = nullptr;
         RenderPipeline *postBlendDitherNoiseSubPipeline = nullptr;
         RenderPipeline *postBlendDitherNoiseSubNegativePipeline = nullptr;
@@ -465,6 +470,8 @@ namespace RT64 {
         void submitRSPSmoothNormalCompute(RenderWorker *worker, const OutputBuffers *outputBuffers);
         bool submitDepthAccess(RenderWorker *worker, RenderFramebufferStorage *fbStorage, bool readOnly, bool &depthState);
         void submitRasterScene(RenderWorker *worker, const Framebuffer &framebuffer, RenderFramebufferStorage *fbStorage, const RasterScene &rasterScene, bool &depthState);
+        void submitRS64Emissive(RenderWorker *worker, const Framebuffer &framebuffer, RenderFramebufferStorage *fbStorage, const RasterScene &rasterScene, RenderDescriptorSet *descRealFbSet, bool &depthState);
+        bool rs64BindEmissiveMask(RenderWorker *worker, RenderFramebufferStorage *fbStorage);
         void addFramebuffer(const DrawParams &p);
         void stampRenderIndices(const DrawData &drawData, const InstanceDrawCall &call, uint32_t instanceIndex);
         static float aspectRatioScaleFor(const FixedRect &scissorRect, float pixelAspect, float aspectRatioSource, float aspectRatioTarget);
