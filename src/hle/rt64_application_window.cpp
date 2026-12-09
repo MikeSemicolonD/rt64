@@ -49,12 +49,6 @@ namespace RT64 {
 
             sdlEventFilterInstalled = false;
         }
-
-#   ifdef _WIN32
-        if (windowHook != nullptr) {
-            UnhookWindowsHookEx(windowHook);
-        }
-#   endif
     }
 
     void ApplicationWindow::setup(RenderWindow window, Listener *listener, uint32_t threadId) {
@@ -81,14 +75,7 @@ namespace RT64 {
                 sdlWindow = SDL_GetWindowFromID(1);
             }
 
-            if (sdlWindow == nullptr) {
-#           ifdef _WIN32
-                assert(HookedApplicationWindow == nullptr);
-                assert(threadId != 0);
-                windowHook = SetWindowsHookEx(WH_GETMESSAGE, &windowHookCallback, NULL, threadId);
-                HookedApplicationWindow = this;
-#           endif
-            }
+            // RS64: no SetWindowsHookEx fallback; the host always has an SDL window, and the import trips antivirus heuristics.
         }
     }
 
@@ -395,15 +382,6 @@ namespace RT64 {
             PostQuitMessage(0);
             break;
         };
-    }
-
-    LRESULT CALLBACK ApplicationWindow::windowHookCallback(int nCode, WPARAM wParam, LPARAM lParam) {
-        if ((nCode >= 0) && (wParam == PM_REMOVE)) {
-            const MSG &msg = *reinterpret_cast<MSG *>(lParam);
-            HookedApplicationWindow->windowMessage(msg.message, msg.wParam, msg.lParam);
-        }
-
-        return CallNextHookEx(NULL, nCode, wParam, lParam);
     }
 #endif
 
