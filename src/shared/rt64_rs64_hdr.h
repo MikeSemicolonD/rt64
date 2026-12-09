@@ -61,6 +61,19 @@ namespace interop {
         return rs64HdrPow((c1 + c2 * y) / (1.0f + c3 * y), m2);
     }
 
+    // One channel of a linear Rec.709 colour in Rec.2020 primaries (ITU-R BT.2087).
+    inline float rs64Hdr709To2020(int channel, float r, float g, float b) {
+        if (channel == 0) {
+            return 0.6274f * r + 0.3293f * g + 0.0433f * b;
+        }
+
+        if (channel == 1) {
+            return 0.0691f * r + 0.9195f * g + 0.0114f * b;
+        }
+
+        return 0.0164f * r + 0.0880f * g + 0.8956f * b;
+    }
+
     // The luminance view's band: 0 at or below paper white, 1-4 spaced evenly in log2 between paper white and the peak, 5 above the peak.
     inline int rs64HdrBand(float nits, float paperWhite, float peak) {
         if (nits <= paperWhite) {
