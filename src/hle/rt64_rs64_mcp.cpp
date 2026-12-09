@@ -889,8 +889,7 @@ namespace RT64 {
                     throw std::runtime_error("unknown RT debug view: " + want);
                 }
 
-                rs64lights::mutableConfig().shadowsDebug = views[found].shadows;
-                rs64lights::mutableConfig().debugMode = views[found].lights;
+                rs64lights::setDebugView(views[found]);
             }
             else if (params.contains("step")) {
                 const int step = params["step"].get<int>();
@@ -899,12 +898,11 @@ namespace RT64 {
                 }
             }
 
-            const rs64lights::Config &c = rs64lights::config();
             json names = json::array();
             std::string current = "custom";
             for (size_t i = 0; i < n; ++i) {
                 names.push_back(views[i].name);
-                if ((views[i].shadows == c.shadowsDebug) && (views[i].lights == c.debugMode)) {
+                if (rs64lights::debugViewActive(views[i])) {
                     current = views[i].name;
                 }
             }

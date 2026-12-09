@@ -83,7 +83,7 @@ namespace RT64 {
             return {};
         }
 
-        return rs64CaptureLast;
+        return std::move(rs64CaptureLast);
     }
 
     static bool rs64QueueScreenshot(RenderDevice *device, RenderCommandList *commandList, const VIRenderer::RenderParams &params) {
@@ -626,8 +626,14 @@ namespace RT64 {
                 std::filesystem::create_directories(out.parent_path(), ec);
             }
 
-            const bool ok = stbi_write_png(rs64CapturePath.c_str(), int(ow), int(oh), 4, rgba.data(), int(ow) * 4) != 0;
-            rs64CaptureLast = { ok, ow, oh, uint32_t(colours.size()) };
+            if (rs64CapturePath.empty()) {
+                rs64CaptureLast = { true, ow, oh, uint32_t(colours.size()), std::move(rgba) };
+            }
+            else {
+                const bool ok = stbi_write_png(rs64CapturePath.c_str(), int(ow), int(oh), 4, rgba.data(), int(ow) * 4) != 0;
+                rs64CaptureLast = { ok, ow, oh, uint32_t(colours.size()), {} };
+            }
+
             rs64CaptureWritten = rs64CaptureTaken;
             rs64CaptureCondition.notify_all();
             return;

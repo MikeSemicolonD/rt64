@@ -263,11 +263,12 @@ namespace rs64lights {
         return c;
     }
 
-    // Debug views in one cycle (F9 / Shift+F9): off, the trace views (ROGUESQ_RT_SHADOWS_DEBUG 1-10), then the light views (ROGUESQ_RT_LIGHTS_DEBUG 1-3).
+    // Debug views in one cycle (F9 / Shift+F9): off, the trace views (ROGUESQ_RT_SHADOWS_DEBUG 1-10), the light views (ROGUESQ_RT_LIGHTS_DEBUG 1-3), then the HDR views (RS64HdrCB::debugView).
     struct DebugView {
         int shadows;
         int lights;
         const char* name;
+        int hdr = 0;
     };
 
     inline const DebugView* debugViews(size_t& count) {
@@ -286,25 +287,39 @@ namespace rs64lights {
             { 0, 1, "view distance" },
             { 0, 2, "light reach" },
             { 0, 3, "light visibility" },
+            { 0, 0, "hdr luminance", 1 },
+            { 0, 0, "hdr over peak", 2 },
+            { 0, 0, "hdr split", 4 },
         };
         count = sizeof(kViews) / sizeof(kViews[0]);
         return kViews;
+    }
+
+    inline bool debugViewActive(const DebugView& v) {
+        const Config& c = config();
+        return (v.shadows == c.shadowsDebug) && (v.lights == c.debugMode) && (v.hdr == hdrConfig().debugView.load());
+    }
+
+    inline void setDebugView(const DebugView& v) {
+        Config& c = mutableConfig();
+        c.shadowsDebug = v.shadows;
+        c.debugMode = v.lights;
+        hdrConfig().debugView.store(v.hdr);
     }
 
     // Steps the live debug view by dir (+1 / -1) from the one in use; returns it.
     inline const DebugView& stepDebugView(int dir) {
         size_t n = 0;
         const DebugView* views = debugViews(n);
-        Config& c = mutableConfig();
         size_t cur = 0;
         for (size_t i = 0; i < n; ++i) {
-            if ((views[i].shadows == c.shadowsDebug) && (views[i].lights == c.debugMode)) {
+            if (debugViewActive(views[i])) {
                 cur = i;
             }
         }
+
         const size_t next = (cur + n + size_t(dir < 0 ? n - 1 : 1)) % n;
-        c.shadowsDebug = views[next].shadows;
-        c.debugMode = views[next].lights;
+        setDebugView(views[next]);
         return views[next];
     }
 
