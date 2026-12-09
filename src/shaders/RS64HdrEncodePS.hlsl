@@ -70,5 +70,12 @@ float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET
         return float4(nits / 80.0f, 1.0f);
     }
 
+    if (gConstants.mode == 2) {
+        const float r = rs64Hdr709To2020(0, nits.r, nits.g, nits.b);
+        const float g = rs64Hdr709To2020(1, nits.r, nits.g, nits.b);
+        const float b = rs64Hdr709To2020(2, nits.r, nits.g, nits.b);
+        return float4(rs64HdrPq(r), rs64HdrPq(g), rs64HdrPq(b), 1.0f);
+    }
+
     return float4(LinearToSdr(saturate(nits / paperWhite)), 1.0f);
 }

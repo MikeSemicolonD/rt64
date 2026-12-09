@@ -707,12 +707,12 @@ namespace RT64 {
             pipelineDesc.pipelineLayout = fxaa.pipelineLayout.get();
             fxaa.pipeline = device->createGraphicsPipeline(pipelineDesc);
 
-            // HDR output: the game and overlay layers into the SDR or the scRGB swap chain.
+            // HDR output: the game and overlay layers into the SDR, scRGB or HDR10 swap chain, indexed by colour space.
             std::unique_ptr<RenderShader> hdrShader = device->createShader(CREATE_SHADER_INPUTS(RS64HdrEncodePSBlobDXIL, RS64HdrEncodePSBlobSPIRV, RS64HdrEncodePSBlobMSL, "PSMain", shaderFormat));
-            const RenderFormat hdrFormats[2] = { SwapChainFormat, RenderFormat::R16G16B16A16_FLOAT };
+            const RenderFormat hdrFormats[3] = { SwapChainFormat, RenderFormat::R16G16B16A16_FLOAT, RenderFormat::R10G10B10A2_UNORM };
             RS64HdrEncodeDescriptorSet hdrSet;
             pipelineDesc.pixelShader = hdrShader.get();
-            for (uint32_t i = 0; i < 2; i++) {
+            for (uint32_t i = 0; i < 3; i++) {
                 layoutBuilder.begin();
                 layoutBuilder.addPushConstant(0, 0, sizeof(interop::RS64HdrCB), RenderShaderStageFlag::PIXEL);
                 layoutBuilder.addDescriptorSet(hdrSet);

@@ -1275,8 +1275,8 @@ namespace RT64 {
                 
                 // HDR output or an HDR debug view: the SDR picture and ImGui go to layers the encode pass reads; otherwise straight to the swap chain.
                 rs64lights::HdrConfig &hdr = rs64lights::hdrConfig();
-                const bool scrgbOutput = (ext.swapChain->getColorSpace() == RenderSwapChainColorSpace::SCRGB);
-                const bool hdrPath = scrgbOutput || (hdr.debugView.load() != 0);
+                const uint32_t hdrMode = uint32_t(ext.swapChain->getColorSpace());
+                const bool hdrPath = (hdrMode != 0) || (hdr.debugView.load() != 0);
                 RenderFramebuffer *screenFramebuffer = swapChainFramebuffer;
                 RenderFramebuffer *overlayFramebuffer = swapChainFramebuffer;
                 if (hdrPath) {
@@ -1380,12 +1380,12 @@ namespace RT64 {
                         hdrConstants.paperWhite = hdr.paperWhite.load();
                         hdrConstants.peak = hdr.peak.load();
                         hdrConstants.boost = hdr.boost.load();
-                        hdrConstants.mode = scrgbOutput ? 1U : 0U;
+                        hdrConstants.mode = hdrMode;
                         hdrConstants.debugView = uint32_t(hdr.debugView.load());
                         hdrConstants.splitX = 0.5f;
                         hdrConstants.invTarget = { 1.0f / float(hdrWidth), 1.0f / float(hdrHeight) };
 
-                        const ShaderRecord &hdrShader = ext.shaderLibrary->rs64HdrEncode[scrgbOutput ? 1 : 0];
+                        const ShaderRecord &hdrShader = ext.shaderLibrary->rs64HdrEncode[hdrMode];
                         commandList->setFramebuffer(swapChainFramebuffer);
                         commandList->setViewports(RenderViewport(0.0f, 0.0f, float(hdrWidth), float(hdrHeight)));
                         commandList->setScissors(RenderRect(0, 0, int32_t(hdrWidth), int32_t(hdrHeight)));
@@ -1560,7 +1560,7 @@ namespace RT64 {
         const bool displayTiming = ext.device->getCapabilities().displayTiming;
         bool swapChainValid = !ext.swapChain->needsResize();
         uint32_t appliedBufferCount = ext.swapChain->getTextureCount();
-        bool appliedScrgb = rs64lights::hdrConfig().requestScrgb.load();
+        int appliedHdrRequest = rs64lights::hdrConfig().request.load();
         bool colorSpaceChanged = false;
         while (presentThreadRunning) {
             {
@@ -1627,10 +1627,10 @@ namespace RT64 {
                     swapChainValid = false;
                 }
 
-                const bool scrgb = rs64lights::hdrConfig().requestScrgb.load();
-                if (scrgb != appliedScrgb) {
-                    ext.swapChain->setColorSpace(scrgb ? RenderSwapChainColorSpace::SCRGB : RenderSwapChainColorSpace::SRGB);
-                    appliedScrgb = scrgb;
+                const int hdrRequest = rs64lights::hdrConfig().request.load();
+                if (hdrRequest != appliedHdrRequest) {
+                    ext.swapChain->setColorSpace(((hdrRequest > 0) && (hdrRequest <= int(RenderSwapChainColorSpace::HDR10))) ? RenderSwapChainColorSpace(hdrRequest) : RenderSwapChainColorSpace::SRGB);
+                    appliedHdrRequest = hdrRequest;
                     colorSpaceChanged = true;
                     swapChainValid = false;
                 }
@@ -1656,9 +1656,11 @@ namespace RT64 {
                         }
 
                         if (colorSpaceChanged) {
-                            fprintf(stderr, "[hdr] output: %s\n", (ext.swapChain->getColorSpace() == RenderSwapChainColorSpace::SCRGB) ? "scRGB" : "SDR");
+                            fprintf(stderr, "[hdr] output: %s\n", rs64lights::hdrSpaceName(int(ext.swapChain->getColorSpace())));
                             colorSpaceChanged = false;
                         }
+
+                        rs64lights::hdrConfig().offered.store(ext.swapChain->getOfferedColorSpaces());
 
                         ext.sharedResources->setSwapChainSize(ext.swapChain->getWidth(), ext.swapChain->getHeight());
 

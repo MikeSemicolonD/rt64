@@ -357,8 +357,9 @@ namespace RT64 {
         swapChainDesc.format = SwapChainFormat;
         swapChainDesc.textureCount = (userConfig.displayBuffering == UserConfiguration::DisplayBuffering::Triple) ? 3 : 2;
         const bool hdrApi = (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12) || (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D11) || (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::Vulkan);
-        if (hdrApi && rs64lights::hdrConfig().requestScrgb.load()) {
-            swapChainDesc.colorSpace = RenderSwapChainColorSpace::SCRGB;
+        const int hdrRequest = rs64lights::hdrConfig().request.load();
+        if (hdrApi && (hdrRequest > 0) && (hdrRequest <= int(RenderSwapChainColorSpace::HDR10))) {
+            swapChainDesc.colorSpace = RenderSwapChainColorSpace(hdrRequest);
         }
 
         // Enable present wait if supported by the device. We specify a max latency of 1 as we use it to wait right before the next
@@ -375,9 +376,9 @@ namespace RT64 {
 
         swapChain = presentGraphicsWorker->commandQueue->createSwapChain(swapChainDesc);
         swapChain->setVsyncEnabled(userConfig.vsync);
+        rs64lights::hdrConfig().offered.store(hdrApi ? swapChain->getOfferedColorSpaces() : 0U);
         if (swapChainDesc.colorSpace != RenderSwapChainColorSpace::SRGB) {
-            const bool scrgb = (swapChain->getColorSpace() == RenderSwapChainColorSpace::SCRGB);
-            fprintf(stderr, "[hdr] output: %s\n", scrgb ? "scRGB" : "SDR (scRGB refused)");
+            fprintf(stderr, "[hdr] output: %s\n", rs64lights::hdrSpaceName(int(swapChain->getColorSpace())));
         }
 
         // Before configuring multisampling, make sure the device actually supports it for the formats we'll use. If it doesn't, turn off antialiasing in the configuration.

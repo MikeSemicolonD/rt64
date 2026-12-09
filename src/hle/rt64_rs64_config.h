@@ -249,14 +249,19 @@ namespace rs64lights {
         return true;
     }
 
-    // HDR output, set by the host: requestScrgb before the swap chain is made, the rest each present with paper white and peak already resolved to nits.
+    // HDR output, set by the host: request (a RenderSwapChainColorSpace, 0 off) before the swap chain is made, the rest each present with paper white and peak already resolved to nits. offered is the HDR spaces the display takes, as a bit per colour space.
     struct HdrConfig {
-        std::atomic<bool> requestScrgb{ false };
+        std::atomic<int> request{ 0 };
+        std::atomic<uint32_t> offered{ 0 };
         std::atomic<float> paperWhite{ 80.0f };
         std::atomic<float> peak{ 80.0f };
         std::atomic<float> boost{ 0.0f };
         std::atomic<int> debugView{ 0 };
     };
+
+    inline const char* hdrSpaceName(int space) {
+        return (space == 1) ? "scRGB" : ((space == 2) ? "HDR10" : "SDR");
+    }
 
     inline HdrConfig& hdrConfig() {
         static HdrConfig c;
