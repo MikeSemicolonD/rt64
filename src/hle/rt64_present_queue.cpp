@@ -1487,6 +1487,7 @@ namespace RT64 {
         uint32_t displayTimingRate = UINT32_MAX;
         const bool displayTiming = ext.device->getCapabilities().displayTiming;
         bool swapChainValid = !ext.swapChain->needsResize();
+        uint32_t appliedBufferCount = ext.swapChain->getTextureCount();
         while (presentThreadRunning) {
             {
                 std::unique_lock<std::mutex> cursorLock(cursorMutex);
@@ -1532,6 +1533,26 @@ namespace RT64 {
                     surfaceRestored = false;
                     swapChainValid = false;
                 }
+
+                // RS64: V-Sync and triple buffering apply live; a new buffer count rebuilds the swap chain like a resize.
+                bool vsync;
+                uint32_t bufferCount;
+                {
+                    std::scoped_lock<std::mutex> configurationLock(ext.sharedResources->configurationMutex);
+                    vsync = ext.sharedResources->userConfig.vsync;
+                    bufferCount = (ext.sharedResources->userConfig.displayBuffering == UserConfiguration::DisplayBuffering::Triple) ? 3 : 2;
+                }
+
+                if (vsync != ext.swapChain->isVsyncEnabled()) {
+                    ext.swapChain->setVsyncEnabled(vsync);
+                }
+
+                if (bufferCount != appliedBufferCount) {
+                    ext.swapChain->setTextureCount(bufferCount);
+                    appliedBufferCount = bufferCount;
+                    swapChainValid = false;
+                }
+
                 const bool needsResize = !suspended && (ext.swapChain->needsResize() || !swapChainValid);
                 if (needsResize) {
                     if (rs64LogSwapChain()) {
@@ -1548,6 +1569,10 @@ namespace RT64 {
                     swapChainValid = ext.swapChain->resize();
 
                     if (swapChainValid) {
+                        if (rs64LogSwapChain()) {
+                            std::fprintf(stderr, "[swapchain] rebuilt: buffers=%u vsync=%d\n", ext.swapChain->getTextureCount(), ext.swapChain->isVsyncEnabled() ? 1 : 0);
+                        }
+
                         ext.sharedResources->setSwapChainSize(ext.swapChain->getWidth(), ext.swapChain->getHeight());
                         
                         // Texture count could've changed after resize, so new semaphores are needed.
