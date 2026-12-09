@@ -13,6 +13,7 @@
 #include "common/rt64_thread.h"
 
 #include "rt64_present_queue.h"
+#include "rt64_rs64_host.h"
 #include "rt64_rs64_hud.h"
 #include "rt64_rs64_vr.h"
 
@@ -1436,9 +1437,9 @@ namespace RT64 {
                         ext.workloadExtrasUploader->submit(ext.workloadGraphicsWorker, { extrasUpload });
                     }
 
-                    // ROGUESQ_RT_INTERP_REUSE=0 traces every displayed frame again.
+                    // ROGUESQ_RT_INTERP_REUSE=0 traces every displayed frame again. A demo always does: its 30 fps shadows stepped under the smooth 240 fps scene.
                     static const bool s_reuseTrace = rs64env::on("ROGUESQ_RT_INTERP_REUSE", true);
-                    rs64lights::g_reuseTrace = s_reuseTrace && generateInterpolatedFrames && (frame > 0);
+                    rs64lights::g_reuseTrace = s_reuseTrace && generateInterpolatedFrames && (frame > 0) && (rs64_demo_interpolating() == 0);
                     // VR: both eyes of this rendered frame use poses located now, stored per rendered frame so the present thread submits the same ones.
                     const rs64vr::EyeViews *vrViews = nullptr;
                     if (rs64_vr_session() && !workload.vrScreen && !interpolationTargetKey.isEmpty()) {

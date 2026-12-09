@@ -25,6 +25,8 @@ extern "C" {
     int rs64_dev_shortcut(int scancode);
     // 1 while the mission's pause menu is open.
     int rs64_game_paused(void);
+    // 1 while an attract demo is interpolated up to TARGET FPS.
+    int rs64_demo_interpolating(void);
 
     // ultramodern: tell the game this graphics task is done before its GPU work finishes.
     void rs64_gfx_complete_early(void);
