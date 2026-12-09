@@ -3,6 +3,7 @@
 //
 
 #include "rt64_application.h"
+#include "rt64_rs64_config.h"
 #include "common/rt64_rs64_env.h"
 #include "hle/rt64_rs64_host.h"
 #include "rhi/rt64_render_hooks.h"
@@ -355,6 +356,10 @@ namespace RT64 {
         swapChainDesc.renderWindow = appWindow->windowHandle;
         swapChainDesc.format = SwapChainFormat;
         swapChainDesc.textureCount = (userConfig.displayBuffering == UserConfiguration::DisplayBuffering::Triple) ? 3 : 2;
+        const bool hdrApi = (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12) || (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D11) || (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::Vulkan);
+        if (hdrApi && rs64lights::hdrConfig().requestScrgb.load()) {
+            swapChainDesc.colorSpace = RenderSwapChainColorSpace::SCRGB;
+        }
 
         // Enable present wait if supported by the device. We specify a max latency of 1 as we use it to wait right before the next
         // presentation call is issued.
@@ -370,6 +375,10 @@ namespace RT64 {
 
         swapChain = presentGraphicsWorker->commandQueue->createSwapChain(swapChainDesc);
         swapChain->setVsyncEnabled(userConfig.vsync);
+        if (swapChainDesc.colorSpace != RenderSwapChainColorSpace::SRGB) {
+            const bool scrgb = (swapChain->getColorSpace() == RenderSwapChainColorSpace::SCRGB);
+            fprintf(stderr, "[hdr] output: %s\n", scrgb ? "scRGB" : "SDR (scRGB refused)");
+        }
 
         // Before configuring multisampling, make sure the device actually supports it for the formats we'll use. If it doesn't, turn off antialiasing in the configuration.
         const RenderSampleCounts colorSampleCounts = device->getSampleCountsSupported(RenderTarget::colorBufferFormat(usesHDR));

@@ -45,6 +45,23 @@ namespace RT64 {
     };
 
     // Adds the half-resolution point light pass to the frame: its constant buffer (view and viewport), the depth and the half-resolution lights.
+    // RS64HdrEncodePS: the SDR game picture and the SDR overlay (ImGui), both swap chain sized.
+    struct RS64HdrEncodeDescriptorSet : RenderDescriptorSetBase {
+        uint32_t gGame;
+        uint32_t gOverlay;
+
+        RS64HdrEncodeDescriptorSet(RenderDevice *device = nullptr) {
+            builder.begin();
+            gGame = builder.addTexture(1);
+            gOverlay = builder.addTexture(2);
+            builder.end();
+
+            if (device != nullptr) {
+                create(device);
+            }
+        }
+    };
+
     struct RS64LightsUpsampleDescriptorSet : RenderDescriptorSetBase {
         uint32_t gLights;
         uint32_t gDepth;

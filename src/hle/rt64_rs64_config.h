@@ -249,6 +249,20 @@ namespace rs64lights {
         return true;
     }
 
+    // HDR output, set by the host: requestScrgb before the swap chain is made, the rest each present with paper white and peak already resolved to nits.
+    struct HdrConfig {
+        std::atomic<bool> requestScrgb{ false };
+        std::atomic<float> paperWhite{ 80.0f };
+        std::atomic<float> peak{ 80.0f };
+        std::atomic<float> boost{ 0.0f };
+        std::atomic<int> debugView{ 0 };
+    };
+
+    inline HdrConfig& hdrConfig() {
+        static HdrConfig c;
+        return c;
+    }
+
     // Debug views in one cycle (F9 / Shift+F9): off, the trace views (ROGUESQ_RT_SHADOWS_DEBUG 1-10), then the light views (ROGUESQ_RT_LIGHTS_DEBUG 1-3).
     struct DebugView {
         int shadows;

@@ -114,7 +114,9 @@ namespace RT64 {
             const D3D12SwapChain *interfaceSwapChain = static_cast<const D3D12SwapChain *>(swapChain);
             const D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle = interfaceDevice->viewHeapAllocator->getCPUHandleAt(interfaceDescriptorSet->viewAllocation.offset);
             const D3D12_GPU_DESCRIPTOR_HANDLE gpuHandle = interfaceDevice->viewHeapAllocator->getGPUHandleAt(interfaceDescriptorSet->viewAllocation.offset);
-            ImGui_ImplDX12_Init(interfaceDevice->d3d, 2, interfaceSwapChain->nativeFormat, interfaceDevice->viewHeapAllocator->heap, cpuHandle, gpuHandle);
+            // With scRGB output ImGui draws into the 8-bit overlay layer (SwapChainFormat), not the swap chain.
+            const DXGI_FORMAT imguiFormat = (interfaceSwapChain->colorSpace == RenderSwapChainColorSpace::SCRGB) ? DXGI_FORMAT_B8G8R8A8_UNORM : interfaceSwapChain->nativeFormat;
+            ImGui_ImplDX12_Init(interfaceDevice->d3d, 2, imguiFormat, interfaceDevice->viewHeapAllocator->heap, cpuHandle, gpuHandle);
 #       else
             assert(false && "Unsupported Graphics API.");
             return;
@@ -148,7 +150,9 @@ namespace RT64 {
             
             vulkanContext = std::make_unique<VulkanContext>();
             vulkanContext->device = interfaceDevice->vk;
-            vulkanContext->renderPass = VulkanGraphicsPipeline::createRenderPass(interfaceDevice, &interfaceSwapChain->pickedSurfaceFormat.format, 1, VK_FORMAT_UNDEFINED, VK_SAMPLE_COUNT_1_BIT);
+            // With scRGB output ImGui draws into the 8-bit overlay layer (SwapChainFormat), not the swap chain.
+            const VkFormat imguiFormat = (interfaceSwapChain->colorSpace == RenderSwapChainColorSpace::SCRGB) ? VK_FORMAT_B8G8R8A8_UNORM : interfaceSwapChain->pickedSurfaceFormat.format;
+            vulkanContext->renderPass = VulkanGraphicsPipeline::createRenderPass(interfaceDevice, &imguiFormat, 1, VK_FORMAT_UNDEFINED, VK_SAMPLE_COUNT_1_BIT);
             vulkanContext->descriptorPool = VulkanDescriptorSet::createDescriptorPool(interfaceDevice, typeCounts, false);
 
             ImGui_ImplVulkan_InitInfo initInfo = {};

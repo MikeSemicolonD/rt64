@@ -36,6 +36,8 @@ namespace RT64 {
         ShaderRecord rs64Lights;
         ShaderRecord rs64LightsHalf;
         ShaderRecord rs64LightsUpsample;
+        // [0] writes the SDR swap chain (debug views without HDR output), [1] the scRGB one.
+        ShaderRecord rs64HdrEncode[2];
         ShaderRecord rs64DepthResolve;
         ShaderRecord rs64DepthCopy;
         ShaderRecord rs64Terrain;

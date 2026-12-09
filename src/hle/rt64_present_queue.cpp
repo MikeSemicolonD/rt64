@@ -4,6 +4,8 @@
 
 #include "rt64_present_queue.h"
 #include "common/rt64_rs64_env.h"
+#include "rt64_rs64_config.h"
+#include "shared/rt64_rs64_hdr.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1265,6 +1267,35 @@ namespace RT64 {
                     }
                 }
                 
+                // HDR output or an HDR debug view: the SDR picture and ImGui go to layers the encode pass reads; otherwise straight to the swap chain.
+                rs64lights::HdrConfig &hdr = rs64lights::hdrConfig();
+                const bool scrgbOutput = (ext.swapChain->getColorSpace() == RenderSwapChainColorSpace::SCRGB);
+                const bool hdrPath = scrgbOutput || (hdr.debugView.load() != 0);
+                RenderFramebuffer *screenFramebuffer = swapChainFramebuffer;
+                RenderFramebuffer *overlayFramebuffer = swapChainFramebuffer;
+                if (hdrPath) {
+                    const uint32_t width = ext.swapChain->getWidth();
+                    const uint32_t height = ext.swapChain->getHeight();
+                    if ((hdrGameTexture == nullptr) || (hdrWidth != width) || (hdrHeight != height)) {
+                        hdrGameFramebuffer.reset();
+                        hdrOverlayFramebuffer.reset();
+                        hdrGameTexture = ext.device->createTexture(RenderTextureDesc::ColorTarget(width, height, SwapChainFormat));
+                        hdrGameTexture->setName("HDR Game Layer");
+                        hdrOverlayTexture = ext.device->createTexture(RenderTextureDesc::ColorTarget(width, height, SwapChainFormat));
+                        hdrOverlayTexture->setName("HDR Overlay Layer");
+                        const RenderTexture *gameTarget = hdrGameTexture.get();
+                        const RenderTexture *overlayTarget = hdrOverlayTexture.get();
+                        hdrGameFramebuffer = ext.device->createFramebuffer(RenderFramebufferDesc(&gameTarget, 1));
+                        hdrOverlayFramebuffer = ext.device->createFramebuffer(RenderFramebufferDesc(&overlayTarget, 1));
+                        hdrWidth = width;
+                        hdrHeight = height;
+                    }
+
+                    commandList->barriers(RenderBarrierStage::GRAPHICS, { RenderTextureBarrier(hdrGameTexture.get(), RenderTextureLayout::COLOR_WRITE), RenderTextureBarrier(hdrOverlayTexture.get(), RenderTextureLayout::COLOR_WRITE) });
+                    screenFramebuffer = hdrGameFramebuffer.get();
+                    overlayFramebuffer = hdrOverlayFramebuffer.get();
+                }
+
                 const bool useFxaa = fxaa && (renderParams.texture != nullptr);
                 if (useFxaa) {
                     const uint32_t width = ext.swapChain->getWidth();
@@ -1283,7 +1314,7 @@ namespace RT64 {
                     commandList->setFramebuffer(fxaaFramebuffer.get());
                 }
                 else {
-                    commandList->setFramebuffer(swapChainFramebuffer);
+                    commandList->setFramebuffer(screenFramebuffer);
                 }
 
                 commandList->clearColor();
@@ -1303,7 +1334,7 @@ namespace RT64 {
                     const float fxaaConstants[4] = { 1.0f / float(fxaaWidth), 1.0f / float(fxaaHeight), 0.0f, 0.0f };
                     const ShaderRecord &fxaaShader = ext.shaderLibrary->fxaa;
                     commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(fxaaTexture.get(), RenderTextureLayout::SHADER_READ));
-                    commandList->setFramebuffer(swapChainFramebuffer);
+                    commandList->setFramebuffer(screenFramebuffer);
                     commandList->setViewports(RenderViewport(0.0f, 0.0f, float(fxaaWidth), float(fxaaHeight)));
                     commandList->setScissors(RenderRect(0, 0, int32_t(fxaaWidth), int32_t(fxaaHeight)));
                     commandList->setPipeline(fxaaShader.pipeline.get());
@@ -1314,15 +1345,50 @@ namespace RT64 {
                     commandList->drawInstanced(3, 1, 0, 0);
                 }
 
+                if (hdrPath) {
+                    commandList->setFramebuffer(overlayFramebuffer);
+                    commandList->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+                }
+
                 RenderHookDraw *drawHook = GetRenderHookDraw();
                 if (drawHook != nullptr) {
-                    drawHook(commandList, swapChainFramebuffer);
+                    drawHook(commandList, overlayFramebuffer);
                 }
 
                 {
                     const std::scoped_lock lock(inspectorMutex);
                     if (inspector != nullptr) {
                         inspector->draw(commandList);
+                    }
+
+                    if (hdrPath) {
+                        if (hdrDescriptorSet == nullptr) {
+                            hdrDescriptorSet = std::make_unique<RS64HdrEncodeDescriptorSet>(ext.device);
+                        }
+
+                        commandList->barriers(RenderBarrierStage::GRAPHICS, { RenderTextureBarrier(hdrGameTexture.get(), RenderTextureLayout::SHADER_READ), RenderTextureBarrier(hdrOverlayTexture.get(), RenderTextureLayout::SHADER_READ) });
+                        hdrDescriptorSet->setTexture(hdrDescriptorSet->gGame, hdrGameTexture.get(), RenderTextureLayout::SHADER_READ);
+                        hdrDescriptorSet->setTexture(hdrDescriptorSet->gOverlay, hdrOverlayTexture.get(), RenderTextureLayout::SHADER_READ);
+
+                        interop::RS64HdrCB hdrConstants;
+                        hdrConstants.paperWhite = hdr.paperWhite.load();
+                        hdrConstants.peak = hdr.peak.load();
+                        hdrConstants.boost = hdr.boost.load();
+                        hdrConstants.mode = scrgbOutput ? 1U : 0U;
+                        hdrConstants.debugView = uint32_t(hdr.debugView.load());
+                        hdrConstants.splitX = 0.5f;
+                        hdrConstants.invTarget = { 1.0f / float(hdrWidth), 1.0f / float(hdrHeight) };
+
+                        const ShaderRecord &hdrShader = ext.shaderLibrary->rs64HdrEncode[scrgbOutput ? 1 : 0];
+                        commandList->setFramebuffer(swapChainFramebuffer);
+                        commandList->setViewports(RenderViewport(0.0f, 0.0f, float(hdrWidth), float(hdrHeight)));
+                        commandList->setScissors(RenderRect(0, 0, int32_t(hdrWidth), int32_t(hdrHeight)));
+                        commandList->setPipeline(hdrShader.pipeline.get());
+                        commandList->setGraphicsPipelineLayout(hdrShader.pipelineLayout.get());
+                        commandList->setGraphicsDescriptorSet(hdrDescriptorSet->get(), 0);
+                        commandList->setGraphicsPushConstants(0, &hdrConstants);
+                        commandList->setVertexBuffers(0, nullptr, 0, nullptr);
+                        commandList->drawInstanced(3, 1, 0, 0);
                     }
 
                     // After every draw: the copy ends the render pass, and ImGui records into it directly.

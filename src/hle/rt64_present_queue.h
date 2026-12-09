@@ -56,6 +56,14 @@ namespace RT64 {
         std::unique_ptr<VideoInterfaceDescriptorSet> fxaaDescriptorSet;
         uint32_t fxaaWidth = 0;
         uint32_t fxaaHeight = 0;
+        // HDR output and the HDR debug views: the VI pass (or FXAA) draws the SDR game layer, ImGui the overlay layer, then RS64HdrEncodePS writes the swap chain.
+        std::unique_ptr<RenderTexture> hdrGameTexture;
+        std::unique_ptr<RenderFramebuffer> hdrGameFramebuffer;
+        std::unique_ptr<RenderTexture> hdrOverlayTexture;
+        std::unique_ptr<RenderFramebuffer> hdrOverlayFramebuffer;
+        std::unique_ptr<RS64HdrEncodeDescriptorSet> hdrDescriptorSet;
+        uint32_t hdrWidth = 0;
+        uint32_t hdrHeight = 0;
         // VR: the 2D screen drawn by the VI pass, then copied raw into the virtual screen's image.
         std::unique_ptr<RenderTexture> vrScreenTexture;
         std::unique_ptr<RenderFramebuffer> vrScreenFramebuffer;

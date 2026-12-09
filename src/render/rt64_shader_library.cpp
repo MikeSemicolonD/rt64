@@ -7,11 +7,13 @@
 #include "common/rt64_common.h"
 #include "shared/rt64_render_target_copy.h"
 #include "shared/rt64_rsp_vertex_test_z.h"
+#include "shared/rt64_rs64_hdr.h"
 
 #include "shaders/FbChangesClearCS.hlsl.spirv.h"
 #include "shaders/FbChangesDrawColorPS.hlsl.spirv.h"
 #include "shaders/RS64LightsPS.hlsl.spirv.h"
 #include "shaders/RS64LightsUpsamplePS.hlsl.spirv.h"
+#include "shaders/RS64HdrEncodePS.hlsl.spirv.h"
 #include "shaders/RS64DepthResolvePS.hlsl.spirv.h"
 #include "shaders/RS64DepthCopyPS.hlsl.spirv.h"
 #include "shaders/RS64TerrainVS.hlsl.spirv.h"
@@ -85,6 +87,7 @@
 #   include "shaders/FbChangesDrawColorPS.hlsl.dxil.h"
 #   include "shaders/RS64LightsPS.hlsl.dxil.h"
 #   include "shaders/RS64LightsUpsamplePS.hlsl.dxil.h"
+#   include "shaders/RS64HdrEncodePS.hlsl.dxil.h"
 #   include "shaders/RS64DepthResolvePS.hlsl.dxil.h"
 #   include "shaders/RS64DepthCopyPS.hlsl.dxil.h"
 #   include "shaders/RS64TerrainVS.hlsl.dxil.h"
@@ -155,6 +158,7 @@
 #   include "shaders/FbChangesDrawColorPS.hlsl.metal.h"
 #   include "shaders/RS64LightsPS.hlsl.metal.h"
 #   include "shaders/RS64LightsUpsamplePS.hlsl.metal.h"
+#   include "shaders/RS64HdrEncodePS.hlsl.metal.h"
 #   include "shaders/RS64DepthResolvePS.hlsl.metal.h"
 #   include "shaders/RS64DepthCopyPS.hlsl.metal.h"
 #   include "shaders/RS64TerrainVS.hlsl.metal.h"
@@ -702,6 +706,22 @@ namespace RT64 {
             pipelineDesc.pixelShader = fxaaShader.get();
             pipelineDesc.pipelineLayout = fxaa.pipelineLayout.get();
             fxaa.pipeline = device->createGraphicsPipeline(pipelineDesc);
+
+            // HDR output: the game and overlay layers into the SDR or the scRGB swap chain.
+            std::unique_ptr<RenderShader> hdrShader = device->createShader(CREATE_SHADER_INPUTS(RS64HdrEncodePSBlobDXIL, RS64HdrEncodePSBlobSPIRV, RS64HdrEncodePSBlobMSL, "PSMain", shaderFormat));
+            const RenderFormat hdrFormats[2] = { SwapChainFormat, RenderFormat::R16G16B16A16_FLOAT };
+            RS64HdrEncodeDescriptorSet hdrSet;
+            pipelineDesc.pixelShader = hdrShader.get();
+            for (uint32_t i = 0; i < 2; i++) {
+                layoutBuilder.begin();
+                layoutBuilder.addPushConstant(0, 0, sizeof(interop::RS64HdrCB), RenderShaderStageFlag::PIXEL);
+                layoutBuilder.addDescriptorSet(hdrSet);
+                layoutBuilder.end();
+                rs64HdrEncode[i].pipelineLayout = layoutBuilder.create(device);
+                pipelineDesc.renderTargetFormat[0] = hdrFormats[i];
+                pipelineDesc.pipelineLayout = rs64HdrEncode[i].pipelineLayout.get();
+                rs64HdrEncode[i].pipeline = device->createGraphicsPipeline(pipelineDesc);
+            }
         }
 
         // VR controllers: drawn from the vertex index into the controller layer's RGBA8 images, depth tested against each other and hidden behind the scene.

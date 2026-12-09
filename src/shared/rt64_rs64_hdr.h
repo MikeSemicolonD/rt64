@@ -8,7 +8,7 @@
 #include <cmath>
 namespace interop {
 #endif
-    // mode: 0 SDR (debug views on an SDR swapchain), 1 scRGB, 2 HDR10. debugView: 0 off, 1 luminance, 2 over peak, 3 out of gamut, 4 split. Nits for paperWhite and peak.
+    // mode: 0 SDR (debug views on an SDR swap chain), 1 scRGB. debugView: 0 off, 1 luminance, 2 over peak, 4 split. Nits for paperWhite and peak.
     struct RS64HdrCB {
         float paperWhite;
         float peak;
