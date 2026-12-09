@@ -1560,6 +1560,8 @@ namespace RT64 {
         const bool displayTiming = ext.device->getCapabilities().displayTiming;
         bool swapChainValid = !ext.swapChain->needsResize();
         uint32_t appliedBufferCount = ext.swapChain->getTextureCount();
+        bool appliedScrgb = rs64lights::hdrConfig().requestScrgb.load();
+        bool colorSpaceChanged = false;
         while (presentThreadRunning) {
             {
                 std::unique_lock<std::mutex> cursorLock(cursorMutex);
@@ -1625,6 +1627,14 @@ namespace RT64 {
                     swapChainValid = false;
                 }
 
+                const bool scrgb = rs64lights::hdrConfig().requestScrgb.load();
+                if (scrgb != appliedScrgb) {
+                    ext.swapChain->setColorSpace(scrgb ? RenderSwapChainColorSpace::SCRGB : RenderSwapChainColorSpace::SRGB);
+                    appliedScrgb = scrgb;
+                    colorSpaceChanged = true;
+                    swapChainValid = false;
+                }
+
                 const bool needsResize = !suspended && (ext.swapChain->needsResize() || !swapChainValid);
                 if (needsResize) {
                     if (rs64LogSwapChain()) {
@@ -1645,8 +1655,13 @@ namespace RT64 {
                             std::fprintf(stderr, "[swapchain] rebuilt: buffers=%u vsync=%d\n", ext.swapChain->getTextureCount(), ext.swapChain->isVsyncEnabled() ? 1 : 0);
                         }
 
+                        if (colorSpaceChanged) {
+                            fprintf(stderr, "[hdr] output: %s\n", (ext.swapChain->getColorSpace() == RenderSwapChainColorSpace::SCRGB) ? "scRGB" : "SDR");
+                            colorSpaceChanged = false;
+                        }
+
                         ext.sharedResources->setSwapChainSize(ext.swapChain->getWidth(), ext.swapChain->getHeight());
-                        
+
                         // Texture count could've changed after resize, so new semaphores are needed.
                         while (drawSemaphores.size() < ext.swapChain->getTextureCount()) {
                             drawSemaphores.emplace_back(ext.device->createCommandSemaphore());
