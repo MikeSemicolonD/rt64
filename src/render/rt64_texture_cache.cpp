@@ -1189,6 +1189,7 @@ namespace RT64 {
                 directWorker->commandList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, beforeDecodeBarriers);
 
                 const ShaderRecord &textureDecode = shaderLibrary->textureDecode;
+                static const bool powerVR = uint32_t(directWorker->device->getDescription().vendor) == 0x1010;
                 bool pipelineSet = false;
                 for (size_t i = 0; i < queueSize; i++) {
                     const TextureUpload &upload = queueCopy[i];
@@ -1216,7 +1217,15 @@ namespace RT64 {
                         directWorker->commandList->setComputeDescriptorSet(descriptorSets[i]->get(), 0);
                         directWorker->commandList->dispatch(dispatchX, dispatchY, 1);
 
-                        afterDecodeBarriers.emplace_back(RenderTextureBarrier(textureMapAdditions[i].texture->texture.get(), RenderTextureLayout::SHADER_READ));
+                        const RenderTextureBarrier decodedBarrier(textureMapAdditions[i].texture->texture.get(), RenderTextureLayout::SHADER_READ);
+
+                        // Pixel 10 PowerVR drivers lose image writes from back-to-back dispatches without a barrier between them (issue #79).
+                        if (powerVR) {
+                            directWorker->commandList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, decodedBarrier);
+                        }
+                        else {
+                            afterDecodeBarriers.emplace_back(decodedBarrier);
+                        }
                     }
                 }
 
