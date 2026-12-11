@@ -134,14 +134,16 @@ namespace RT64 {
         }
 
         void updateMultisampling(const RenderMultisampling &multisampling) {
-            releaseRenderTargets();
-            renderTargetManager.setMultisampling(multisampling);
-        }
-
-        void releaseRenderTargets() {
             interpolatedFrames[0].skipped = true;
             interpolatedFrames[1].skipped = true;
             renderTargetManager.destroyAll();
+            renderTargetManager.setMultisampling(multisampling);
+        }
+
+        // The workload thread frees the render targets, tile copies and interpolated targets before its next workload, as on a resolution change.
+        void discardFramebuffers() {
+            std::scoped_lock<std::mutex> configurationLock(configurationMutex);
+            fbConfigChanged = true;
         }
 
 #   if RT_ENABLED

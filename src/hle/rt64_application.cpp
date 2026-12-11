@@ -602,16 +602,9 @@ namespace RT64 {
         rasterShaderCache->destroyAll();
     }
 
-    // Render targets are keyed by RDRAM address and kept for the session, so every screen drawn so far holds its targets (3.5 GB at MSAA 8X by a mission). Frees them all; each is rebuilt on its next draw.
+    // Render targets are keyed by RDRAM address and kept for the session, so every screen drawn so far holds its targets (3.5 GB at MSAA 8X by a mission). Frees them through RT64's resolution-change discard; each is rebuilt on its next draw.
     void Application::releaseRenderTargets() {
-        workloadQueue->waitForWorkloadId(state->workloadId);
-        presentQueue->waitForPresentId(state->presentId);
-        workloadQueue->waitForIdle();
-        presentQueue->waitForIdle();
-        sharedQueueResources->releaseRenderTargets();
-        workloadQueue->renderFramebufferManager->destroyAll();
-        state->renderFramebufferManager->destroyAll();
-        state->renderTargetManager.destroyAll();
+        sharedQueueResources->discardFramebuffers();
     }
 
     void Application::updateMultisampling() {
