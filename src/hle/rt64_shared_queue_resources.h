@@ -134,10 +134,14 @@ namespace RT64 {
         }
 
         void updateMultisampling(const RenderMultisampling &multisampling) {
+            releaseRenderTargets();
+            renderTargetManager.setMultisampling(multisampling);
+        }
+
+        void releaseRenderTargets() {
             interpolatedFrames[0].skipped = true;
             interpolatedFrames[1].skipped = true;
             renderTargetManager.destroyAll();
-            renderTargetManager.setMultisampling(multisampling);
         }
 
 #   if RT_ENABLED

@@ -24,6 +24,7 @@
 namespace plume {
     // External functions to create the backends.
     extern std::unique_ptr<RenderInterface> CreateD3D12Interface();
+    extern void D3D12PinResident(RenderDevice *device, RenderBuffer **buffers, uint32_t count);
     extern std::unique_ptr<RenderInterface> CreateD3D11Interface();
     extern std::unique_ptr<RenderInterface> CreateMetalInterface();
 #if defined(PLUME_WEBGPU_ENABLED)
@@ -231,6 +232,34 @@ namespace RT64 {
             fprintf(stderr, "Unable to find compatible graphics device.\n");
             return SetupResult::GraphicsDeviceNotFound;
         }
+
+        // ROGUESQ_GPU_BALLAST_MB=<n>: hold n MB of VRAM in 256 MB buffers for the device's lifetime, leaving the game what a smaller or busier card would.
+        static const uint64_t s_ballastMB = []() {
+            const char *v = std::getenv("ROGUESQ_GPU_BALLAST_MB");
+            return (v != nullptr) ? uint64_t(std::strtoull(v, nullptr, 10)) : uint64_t(0);
+        }();
+        vramBallast.clear();
+        for (uint64_t mb = 0; mb < s_ballastMB; mb += 256) {
+            std::unique_ptr<RenderBuffer> chunk = device->createBuffer(RenderBufferDesc::DefaultBuffer(std::min<uint64_t>(256, s_ballastMB - mb) << 20));
+            if (chunk == nullptr) {
+                break;
+            }
+            vramBallast.emplace_back(std::move(chunk));
+        }
+        if (s_ballastMB > 0) {
+            fprintf(stderr, "[gpu-mem] ballast: holding %llu MB of VRAM\n", (unsigned long long)vramBallast.size() * 256ULL);
+        }
+
+#if defined(_WIN32)
+        // Pinned on D3D12, or Windows pages the idle ballast out first and the game keeps its memory.
+        if (!vramBallast.empty() && (chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12)) {
+            std::vector<RenderBuffer *> pinned;
+            for (const auto &chunk : vramBallast) {
+                pinned.push_back(chunk.get());
+            }
+            D3D12PinResident(device.get(), pinned.data(), uint32_t(pinned.size()));
+        }
+#endif
 
         // Print device information to console.
         RenderDeviceDescription deviceDescription = device->getDescription();
@@ -573,6 +602,18 @@ namespace RT64 {
         rasterShaderCache->destroyAll();
     }
 
+    // Render targets are keyed by RDRAM address and kept for the session, so every screen drawn so far holds its targets (3.5 GB at MSAA 8X by a mission). Frees them all; each is rebuilt on its next draw.
+    void Application::releaseRenderTargets() {
+        workloadQueue->waitForWorkloadId(state->workloadId);
+        presentQueue->waitForPresentId(state->presentId);
+        workloadQueue->waitForIdle();
+        presentQueue->waitForIdle();
+        sharedQueueResources->releaseRenderTargets();
+        workloadQueue->renderFramebufferManager->destroyAll();
+        state->renderFramebufferManager->destroyAll();
+        state->renderTargetManager.destroyAll();
+    }
+
     void Application::updateMultisampling() {
 #   if SAMPLE_LOCATIONS_REQUIRED
         // This operation does nothing if sample locations isn't supported.
@@ -765,6 +806,7 @@ namespace RT64 {
         workloadGraphicsWorker.reset();
         presentGraphicsWorker.reset();
         shaderLibrary.reset();
+        vramBallast.clear();
         device.reset();
         renderInterface.reset();
 

@@ -120,6 +120,10 @@ namespace RT64 {
         std::unique_ptr<State> state;
         std::unique_ptr<ApplicationWindow> appWindow;
         std::unique_ptr<RenderDevice> device;
+
+        // ROGUESQ_GPU_BALLAST_MB: VRAM held and never used, to test a smaller or busier card.
+        std::vector<std::unique_ptr<RenderBuffer>> vramBallast;
+
         std::unique_ptr<RenderSwapChain> swapChain;
         std::unique_ptr<RenderWorker> framebufferGraphicsWorker;
         std::unique_ptr<BufferUploader> drawDataUploader;
@@ -164,6 +168,7 @@ namespace RT64 {
         void updateScreen();
         void destroyShaderCache();
         void updateMultisampling();
+        void releaseRenderTargets();
         void end();
         bool loadConfiguration();
         bool saveConfiguration();
