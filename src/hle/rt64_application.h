@@ -4,8 +4,12 @@
 
 #pragma once
 
-#include <sstream>
+#include <atomic>
 #include <filesystem>
+#include <mutex>
+#include <sstream>
+#include <utility>
+#include <vector>
 
 #include "common/rt64_common.h"
 #include "common/rt64_emulator_configuration.h"
@@ -115,6 +119,10 @@ namespace RT64 {
         bool freeCamClearQueued;
         // F1 shows the developer UI; the inspector itself may also exist only for the host ImGui hook.
         std::atomic<bool> inspectorVisible = false;
+        std::mutex inspectorEventsMutex;
+        std::vector<SDL_Event> inspectorEvents;
+        std::atomic<bool> inspectorWantsMouse = false;
+        std::atomic<bool> inspectorWantsKeyboard = false;
         UserPaths userPaths;
         std::unique_ptr<Interpreter> interpreter;
         std::unique_ptr<State> state;
@@ -177,6 +185,8 @@ namespace RT64 {
         bool windowMessageFilter(unsigned int message, WPARAM wParam, LPARAM lParam) override;
 #   endif
         bool sdlEventFilter(SDL_Event *event) override;
+        bool queueInspectorEvent(const SDL_Event &event);
+        std::vector<SDL_Event> takeInspectorEvents();
         bool usesWindowMessageFilter() override;
         void processDeveloperShortcut(DeveloperShortcut developerShortcut);
         void ensureHostInspector();

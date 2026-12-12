@@ -468,19 +468,9 @@ namespace RT64 {
     }
 #endif
 
-    bool Inspector::handleSdlEvent(SDL_Event *event) {
+    void Inspector::handleSdlEvent(const SDL_Event &event) {
         assert((sdlWindow != nullptr) && "SDL Events shouldn't be handled if SDL was not used.");
 
-        bool processed = ImGui_ImplSDL2_ProcessEvent(event);
-        if (processed) {
-            if ((event->type == SDL_KEYDOWN) || (event->type == SDL_KEYUP)) {
-                return ImGui::GetIO().WantCaptureKeyboard;
-            }
-            else if ((event->type == SDL_MOUSEMOTION) || (event->type == SDL_MOUSEBUTTONDOWN) || (event->type == SDL_MOUSEBUTTONUP) || (event->type == SDL_MOUSEWHEEL)) {
-                return ImGui::GetIO().WantCaptureMouse;
-            }
-        }
-        
-        return false;
+        ImGui_ImplSDL2_ProcessEvent(&event);
     }
 };

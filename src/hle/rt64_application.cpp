@@ -683,8 +683,7 @@ namespace RT64 {
         // when a host ImGui hook is registered (the game-facing controls UI runs
         // without developer mode).
         if ((userConfig.developerMode || GetRenderHookImgui() != nullptr) && (presentQueue != nullptr) && (state != nullptr) && !FileDialog::isOpen) {
-            const std::lock_guard lock(presentQueue->inspectorMutex);
-            if ((presentQueue->inspector != nullptr) && presentQueue->inspector->handleSdlEvent(event)) {
+            if (queueInspectorEvent(*event)) {
                 return true;
             }
         }
@@ -697,6 +696,45 @@ namespace RT64 {
         }
 
         return false;
+    }
+
+    // SDL can hold its joystick lock here and the inspector's frame can call SDL joystick functions, so waiting on inspectorMutex would deadlock.
+    bool Application::queueInspectorEvent(const SDL_Event &event) {
+        constexpr size_t MaxEvents = 4096;
+        bool captured = false;
+
+        switch (event.type) {
+        case SDL_MOUSEMOTION:
+        case SDL_MOUSEBUTTONDOWN:
+        case SDL_MOUSEBUTTONUP:
+        case SDL_MOUSEWHEEL:
+            captured = inspectorWantsMouse;
+            break;
+        case SDL_KEYDOWN:
+        case SDL_KEYUP:
+            captured = inspectorWantsKeyboard;
+            break;
+        case SDL_TEXTINPUT:
+        case SDL_WINDOWEVENT:
+            break;
+        default:
+            return false;
+        }
+
+        const std::lock_guard lock(inspectorEventsMutex);
+        if ((event.type == SDL_MOUSEMOTION) && !inspectorEvents.empty() && (inspectorEvents.back().type == SDL_MOUSEMOTION)) {
+            inspectorEvents.back() = event;
+        }
+        else if (inspectorEvents.size() < MaxEvents) {
+            inspectorEvents.push_back(event);
+        }
+
+        return captured;
+    }
+
+    std::vector<SDL_Event> Application::takeInspectorEvents() {
+        const std::lock_guard lock(inspectorEventsMutex);
+        return std::exchange(inspectorEvents, {});
     }
 
     bool Application::usesWindowMessageFilter() {
@@ -741,6 +779,8 @@ namespace RT64 {
                     inspectorVisible = false;
                     if (GetRenderHookImgui() == nullptr) {
                         presentQueue->inspector.reset(nullptr);
+                        inspectorWantsMouse = false;
+                        inspectorWantsKeyboard = false;
                     }
                 }
             }

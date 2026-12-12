@@ -2591,7 +2591,13 @@ namespace RT64 {
         rs64SetInspectorCamera();
 
         finishRDRAMUpload();
+        for (const SDL_Event &event : ext.app->takeInspectorEvents()) {
+            inspector->handleSdlEvent(event);
+        }
+
         inspector->newFrame(ext.framebufferGraphicsWorker);
+        ext.app->inspectorWantsMouse = ImGui::GetIO().WantCaptureMouse;
+        ext.app->inspectorWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
 
         // Host ImGui hook (e.g. the controls/rebind window). Runs between
         // NewFrame and draw() so host windows composite with the inspector.

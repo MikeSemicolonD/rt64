@@ -38,6 +38,6 @@ namespace RT64 {
 #   ifdef _WIN32
         bool handleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 #   endif
-        bool handleSdlEvent(SDL_Event *event);
+        void handleSdlEvent(const SDL_Event &event);
     };
 };
