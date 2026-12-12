@@ -425,6 +425,11 @@ namespace RT64 {
         shaderLibrary->setupCommonShaders(renderInterface.get(), device.get());
         shaderLibrary->setupMultisamplingShaders(renderInterface.get(), device.get(), multisampling);
 
+        // Ray tracing saved as on: built during the boot, so the first mission has it.
+        if (device->getCapabilities().rayQuery && rs64lights::sceneCaptureEnabled(rs64lights::config())) {
+            shaderLibrary->rs64Traced->start();
+        }
+
         // Create the shader caches.
         // Estimate the amount of shader compiler threads by trying to use about half of the system's available threads.
         // We need the ubershader pipelines done as soon as possible, so we use a different thread count that demands more of the system.

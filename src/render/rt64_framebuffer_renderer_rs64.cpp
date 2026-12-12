@@ -125,6 +125,16 @@ namespace RT64 {
         passes.shadowsWanted = (passes.newView ? lightsCfg.shadows.load(std::memory_order_relaxed) : rs64lights::tracePassWanted(lightsCfg.shadows, lightsCfg.ao, lightsCfg.gi, lightsCfg.reflections)) && p.rs64Lights && (p.fbStorage->colorTarget != nullptr) && p.curWorkload->rs64Sun.valid && p.worker->device->getCapabilities().rayQuery;
         passes.fogWanted = !passes.newView && lightsCfg.fogShafts && p.rs64Lights && (p.fbStorage->colorTarget != nullptr) && p.curWorkload->rs64Sun.valid && p.worker->device->getCapabilities().rayQuery;
         passes.lightShadowsWanted = !passes.newView && rs64lights::sceneWanted(false, passes.lightsWanted, lightsCfg.lightShadows, p.worker->device->getCapabilities().rayQuery);
+
+        // Each traced pass starts once its pipelines are built.
+        if (passes.shadowsWanted || passes.lightShadowsWanted || passes.fogWanted) {
+            RS64TracedBuild &traced = *shaderLibrary->rs64Traced;
+            traced.request();
+            passes.shadowsWanted = passes.shadowsWanted && traced.shadowsReady;
+            passes.lightShadowsWanted = passes.lightShadowsWanted && traced.lightsReady;
+            passes.fogWanted = passes.fogWanted && traced.fogReady;
+        }
+
         passes.sceneWanted = passes.shadowsWanted || passes.lightShadowsWanted || passes.fogWanted;
         passes.postWanted = passes.lightsWanted || passes.shadowsWanted || passes.fogWanted;
         framebuffer.rs64.msaa = passes.msaa;

@@ -4,6 +4,12 @@
 
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+
 #include "rt64_sampler_library.h"
 
 namespace RT64 {
@@ -19,7 +25,89 @@ namespace RT64 {
         std::unique_ptr<RenderPipelineLayout> pipelineLayout;
     };
 
-    struct ShaderLibrary {
+    // What the ray-traced passes' pipelines are built from.
+    struct RS64TracedInputs {
+        RenderDevice *device = nullptr;
+        RenderShaderFormat shaderFormat = RenderShaderFormat::UNKNOWN;
+        RenderMultisampling multisampling;
+        bool usesHDR = false;
+        const SamplerLibrary *samplerLibrary = nullptr;
+        const RenderShader *fullScreenVertexShader = nullptr;
+
+        std::unique_ptr<RenderPipelineLayout> createLayout() const;
+        RenderGraphicsPipelineDesc createPassDesc() const;
+    };
+
+    struct RS64TracedLights {
+        ShaderRecord rs64LightsShadowed;
+        ShaderRecord rs64LightsShadowedHalf;
+        ShaderRecord rs64LightsShadowedDebug;
+
+        void build(const RS64TracedInputs &inputs);
+    };
+
+    struct RS64TracedFog {
+        ShaderRecord rs64FogShafts;
+        ShaderRecord rs64FogShaftsDebug;
+        ShaderRecord rs64HazeShafts;
+        ShaderRecord rs64HazeUpsample;
+
+        void build(const RS64TracedInputs &inputs);
+    };
+
+    struct RS64TracedShadows {
+        ShaderRecord rs64Shadows;
+        ShaderRecord rs64ShadowsDebug;
+        ShaderRecord rs64ShadowsSoft;
+        ShaderRecord rs64ShadowBlurH;
+        ShaderRecord rs64ShadowBlurV;
+        ShaderRecord rs64ShadowBlurVDebug;
+        ShaderRecord rs64ShadowBlurWater;
+        ShaderRecord rs64ShadowBlurSun;
+        ShaderRecord rs64ShadowTemporal;
+        ShaderRecord rs64WaterMirror;
+        ShaderRecord rs64WaterMirrorNeg;
+
+        void build(const RS64TracedInputs &inputs);
+    };
+
+    struct ShaderLibrary;
+
+    // Builds the ray-traced pipelines on their own thread, only once ray tracing is on: Intel's Linux driver takes over 10 minutes on the soft shadow shader (issue #87).
+    struct RS64TracedBuild {
+        std::atomic<bool> lightsReady = false;
+        std::atomic<bool> fogReady = false;
+        std::atomic<bool> shadowsReady = false;
+
+        RS64TracedBuild(ShaderLibrary &library);
+        ~RS64TracedBuild();
+
+        // Drops the pipelines and any build in progress, which finishes its current one unseen. Nothing may be drawing with them.
+        void reset(const RS64TracedInputs &inputs);
+
+        void start();
+
+        // Starts the build if needed. The first call waits briefly, so drivers that compile quickly show the passes at once.
+        void request();
+
+        bool busy();
+
+    private:
+        ShaderLibrary &library;
+        RS64TracedInputs inputs;
+        std::mutex mutex;
+        std::condition_variable finishedCondition;
+        std::thread thread;
+        uint32_t generation = 0;
+        bool started = false;
+        bool finished = false;
+        std::atomic<bool> waited = false;
+
+        void startLocked();
+        void run(RS64TracedInputs inputs, uint32_t buildGeneration);
+    };
+
+    struct ShaderLibrary : RS64TracedLights, RS64TracedFog, RS64TracedShadows {
         SamplerLibrary samplerLibrary;
         bool usesHDR = false;
         bool usesHardwareResolve = false;
@@ -47,24 +135,6 @@ namespace RT64 {
         ShaderRecord rs64VrHands;
         ShaderRecord rs64VrHandsMesh;
         ShaderRecord rs64LightsDebug;
-        ShaderRecord rs64Shadows;
-        ShaderRecord rs64ShadowsDebug;
-        ShaderRecord rs64ShadowsSoft;
-        ShaderRecord rs64ShadowBlurH;
-        ShaderRecord rs64ShadowBlurV;
-        ShaderRecord rs64ShadowBlurVDebug;
-        ShaderRecord rs64ShadowBlurWater;
-        ShaderRecord rs64ShadowBlurSun;
-        ShaderRecord rs64ShadowTemporal;
-        ShaderRecord rs64WaterMirror;
-        ShaderRecord rs64WaterMirrorNeg;
-        ShaderRecord rs64LightsShadowed;
-        ShaderRecord rs64LightsShadowedHalf;
-        ShaderRecord rs64LightsShadowedDebug;
-        ShaderRecord rs64FogShafts;
-        ShaderRecord rs64FogShaftsDebug;
-        ShaderRecord rs64HazeShafts;
-        ShaderRecord rs64HazeUpsample;
         ShaderRecord fbChangesDrawDepth;
         ShaderRecord fbReadAnyChanges;
         ShaderRecord fbReadAnyFull;
@@ -99,6 +169,8 @@ namespace RT64 {
         ShaderRecord videoInterfaceNearest;
         ShaderRecord videoInterfacePixel;
         ShaderRecord fxaa;
+
+        std::unique_ptr<RS64TracedBuild> rs64Traced;
 
         ShaderLibrary(bool usesHDR, bool usesHardwareResolve);
         ~ShaderLibrary();

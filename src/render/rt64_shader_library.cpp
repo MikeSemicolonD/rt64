@@ -5,6 +5,7 @@
 #include "rt64_shader_library.h"
 
 #include "common/rt64_common.h"
+#include "common/rt64_thread.h"
 #include "shared/rt64_render_target_copy.h"
 #include "shared/rt64_rsp_vertex_test_z.h"
 #include "shared/rt64_rs64_hdr.h"
@@ -251,9 +252,13 @@ namespace RT64 {
     ShaderLibrary::ShaderLibrary(bool usesHDR, bool usesHardwareResolve) {
         this->usesHDR = usesHDR;
         this->usesHardwareResolve = usesHardwareResolve;
+        rs64Traced = std::make_unique<RS64TracedBuild>(*this);
     }
 
-    ShaderLibrary::~ShaderLibrary() { }
+    ShaderLibrary::~ShaderLibrary() {
+        // Its thread writes the records below.
+        rs64Traced.reset();
+    }
 
     void ShaderLibrary::setupCommonShaders(RenderInterface *rhi, RenderDevice *device) {
         assert(rhi != nullptr);
@@ -1219,235 +1224,387 @@ namespace RT64 {
             rs64DepthCopy.pipeline = device->createGraphicsPipeline(resolveDesc);
         }
 
-        // RS64 sun shadows: inline RayQuery against the per-frame scene, only on devices with ray queries.
-#   ifndef __APPLE__
-        if (device->getCapabilities().rayQuery) {
-            // Traced passes: sets 0-2 = raster common + bindless textures (cutout alpha test), set 3 = RS64 traced resources.
-            FramebufferRendererDescriptorCommonSet tracedCommonSet(samplerLibrary, device->getCapabilities().raytracing);
-            FramebufferRendererDescriptorTextureSet tracedTextureSet;
-            RS64TracedDescriptorSet tracedSet;
-            auto tracedLayout = [&]() {
-                layoutBuilder.begin();
-                layoutBuilder.addDescriptorSet(tracedCommonSet);
-                layoutBuilder.addDescriptorSet(tracedTextureSet);
-                layoutBuilder.addDescriptorSet(tracedTextureSet);
-                layoutBuilder.addDescriptorSet(tracedSet);
-                layoutBuilder.end();
-                return layoutBuilder.create(device);
-            };
-            rs64Shadows.pipelineLayout = tracedLayout();
-            rs64ShadowsDebug.pipelineLayout = tracedLayout();
+        // RS64 traced passes: inline RayQuery against the per-frame scene, only on devices with ray queries.
+        RS64TracedInputs tracedInputs;
+        tracedInputs.device = device;
+        tracedInputs.shaderFormat = shaderFormat;
+        tracedInputs.multisampling = multisampling;
+        tracedInputs.usesHDR = usesHDR;
+        tracedInputs.samplerLibrary = &samplerLibrary;
+        rs64Traced->reset(tracedInputs);
+    }
 
-            std::unique_ptr<RenderShader> shadowsShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowsPSBlobDXIL, RS64ShadowsPSBlobSPIRV, RS64ShadowsPSBlobSPIRV, "PSMain", shaderFormat));
-            RenderGraphicsPipelineDesc pipelineDesc;
-            pipelineDesc.renderTargetFormat[0] = RenderTarget::colorBufferFormat(usesHDR);
-            pipelineDesc.renderTargetCount = 1;
-            pipelineDesc.vertexShader = fullScreenVertexShader;
-            pipelineDesc.pixelShader = shadowsShader.get();
-            pipelineDesc.multisampling = multisampling;
-            pipelineDesc.depthTargetFormat = RenderFormat::D32_FLOAT;
-            pipelineDesc.depthEnabled = false;
-            pipelineDesc.depthWriteEnabled = false;
+    // RS64TracedBuild
 
-            // Darken: result = dst * src.
-            RenderBlendDesc darken = RenderBlendDesc::Copy();
-            darken.blendEnabled = true;
-            darken.srcBlend = RenderBlend::ZERO;
-            darken.dstBlend = RenderBlend::SRC_COLOR;
-            darken.blendOp = RenderBlendOperation::ADD;
-            darken.srcBlendAlpha = RenderBlend::ZERO;
-            darken.dstBlendAlpha = RenderBlend::ONE;
-            darken.blendOpAlpha = RenderBlendOperation::ADD;
-            pipelineDesc.renderTargetBlend[0] = darken;
-            pipelineDesc.pipelineLayout = rs64Shadows.pipelineLayout.get();
-            rs64Shadows.pipeline = device->createGraphicsPipeline(pipelineDesc);
+    RS64TracedBuild::RS64TracedBuild(ShaderLibrary &library) : library(library) { }
 
-            pipelineDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
-            pipelineDesc.pipelineLayout = rs64ShadowsDebug.pipelineLayout.get();
-            rs64ShadowsDebug.pipeline = device->createGraphicsPipeline(pipelineDesc);
-
-            // Soft shadows: trace into an RGBA16F mask (shadow, blur radius, view distance), blur H into a ping texture, blur V and darken the colour target.
-            rs64ShadowsSoft.pipelineLayout = tracedLayout();
-            std::unique_ptr<RenderShader> softShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowsSoftPSBlobDXIL, RS64ShadowsSoftPSBlobSPIRV, RS64ShadowsSoftPSBlobSPIRV, "PSMain", shaderFormat));
-            RenderGraphicsPipelineDesc maskDesc = pipelineDesc;
-            maskDesc.pixelShader = softShader.get();
-            // Three targets: mask (shadow, radius, distance code, AO), indirect light (GI + reflections rgb) and the horizon mirror's (RS64TraceOut).
-            maskDesc.renderTargetCount = 3;
-            maskDesc.renderTargetFormat[0] = RenderFormat::R16G16B16A16_FLOAT;
-            maskDesc.renderTargetFormat[1] = RenderFormat::R16G16B16A16_FLOAT;
-            maskDesc.renderTargetFormat[2] = RenderFormat::R32G32B32A32_FLOAT;
-            maskDesc.multisampling = RenderMultisampling();
-            maskDesc.depthTargetFormat = RenderFormat::UNKNOWN;
-            maskDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
-            maskDesc.renderTargetBlend[1] = RenderBlendDesc::Copy();
-            maskDesc.renderTargetBlend[2] = RenderBlendDesc::Copy();
-            maskDesc.pipelineLayout = rs64ShadowsSoft.pipelineLayout.get();
-            rs64ShadowsSoft.pipeline = device->createGraphicsPipeline(maskDesc);
-            maskDesc.renderTargetCount = 2;
-
-            RS64ShadowBlurDescriptorSet blurSet;
-            auto blurLayout = [&]() {
-                layoutBuilder.begin();
-                layoutBuilder.addDescriptorSet(blurSet);
-                layoutBuilder.end();
-                return layoutBuilder.create(device);
-            };
-            rs64ShadowBlurH.pipelineLayout = blurLayout();
-            rs64ShadowBlurV.pipelineLayout = blurLayout();
-            rs64ShadowBlurVDebug.pipelineLayout = blurLayout();
-            rs64ShadowBlurWater.pipelineLayout = blurLayout();
-            std::unique_ptr<RenderShader> blurHShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowBlurPSBlobDXIL, RS64ShadowBlurPSBlobSPIRV, RS64ShadowBlurPSBlobSPIRV, "PSMain", shaderFormat));
-            std::unique_ptr<RenderShader> blurVShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowBlurVPSBlobDXIL, RS64ShadowBlurVPSBlobSPIRV, RS64ShadowBlurVPSBlobSPIRV, "PSMain", shaderFormat));
-            maskDesc.pixelShader = blurHShader.get();
-            maskDesc.pipelineLayout = rs64ShadowBlurH.pipelineLayout.get();
-            rs64ShadowBlurH.pipeline = device->createGraphicsPipeline(maskDesc);
-            // Temporal accumulation of AO and indirect light, between the trace and the H blur (same two targets).
-            RS64ShadowTemporalDescriptorSet temporalSet;
-            layoutBuilder.begin();
-            layoutBuilder.addDescriptorSet(temporalSet);
-            layoutBuilder.end();
-            rs64ShadowTemporal.pipelineLayout = layoutBuilder.create(device);
-            std::unique_ptr<RenderShader> temporalShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowTemporalPSBlobDXIL, RS64ShadowTemporalPSBlobSPIRV, RS64ShadowTemporalPSBlobSPIRV, "PSMain", shaderFormat));
-            maskDesc.pixelShader = temporalShader.get();
-            maskDesc.pipelineLayout = rs64ShadowTemporal.pipelineLayout.get();
-            rs64ShadowTemporal.pipeline = device->createGraphicsPipeline(maskDesc);
-            // Compose: result = dst * src + dst * srcA = dst * dark * (1 + indirect), see rs64lights::composeFactor.
-            RenderBlendDesc compose = RenderBlendDesc::Copy();
-            compose.blendEnabled = true;
-            compose.srcBlend = RenderBlend::DEST_COLOR;
-            compose.dstBlend = RenderBlend::SRC_ALPHA;
-            compose.blendOp = RenderBlendOperation::ADD;
-            compose.srcBlendAlpha = RenderBlend::ZERO;
-            compose.dstBlendAlpha = RenderBlend::ONE;
-            compose.blendOpAlpha = RenderBlendOperation::ADD;
-            RenderGraphicsPipelineDesc compDesc = pipelineDesc;
-            compDesc.pixelShader = blurVShader.get();
-            compDesc.renderTargetBlend[0] = compose;
-            compDesc.pipelineLayout = rs64ShadowBlurV.pipelineLayout.get();
-            rs64ShadowBlurV.pipeline = device->createGraphicsPipeline(compDesc);
-
-            // Water reflections: added after the compose (result = dst + src), as an absolute colour the UNORM compose factors cannot carry.
-            std::unique_ptr<RenderShader> blurWaterShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowBlurWaterPSBlobDXIL, RS64ShadowBlurWaterPSBlobSPIRV, RS64ShadowBlurWaterPSBlobSPIRV, "PSMain", shaderFormat));
-            RenderBlendDesc add = compose;
-            add.srcBlend = RenderBlend::ONE;
-            add.dstBlend = RenderBlend::ONE;
-            compDesc.pixelShader = blurWaterShader.get();
-            compDesc.renderTargetBlend[0] = add;
-            compDesc.pipelineLayout = rs64ShadowBlurWater.pipelineLayout.get();
-            rs64ShadowBlurWater.pipeline = device->createGraphicsPipeline(compDesc);
-            compDesc.pixelShader = blurVShader.get();
-            compDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
-            compDesc.pipelineLayout = rs64ShadowBlurVDebug.pipelineLayout.get();
-            rs64ShadowBlurVDebug.pipeline = device->createGraphicsPipeline(compDesc);
-
-            // HDR sun visibility into the emissive mask's alpha (same format and samples as the colour target), its glow rgb kept.
-            std::unique_ptr<RenderShader> blurSunShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowBlurSunPSBlobDXIL, RS64ShadowBlurSunPSBlobSPIRV, RS64ShadowBlurSunPSBlobSPIRV, "PSMain", shaderFormat));
-            rs64ShadowBlurSun.pipelineLayout = blurLayout();
-            compDesc.pixelShader = blurSunShader.get();
-            compDesc.renderTargetBlend[0].renderTargetWriteMask = uint8_t(RenderColorWriteEnable::ALPHA);
-            compDesc.pipelineLayout = rs64ShadowBlurSun.pipelineLayout.get();
-            rs64ShadowBlurSun.pipeline = device->createGraphicsPipeline(compDesc);
-
-            // Horizon mirror after the view's late draws: the signed difference as an add (dst + src) and a reverse subtract (dst - src), alpha kept.
-            RS64WaterMirrorDescriptorSet mirrorSet;
-            auto mirrorLayout = [&]() {
-                layoutBuilder.begin();
-                layoutBuilder.addDescriptorSet(mirrorSet);
-                layoutBuilder.end();
-                return layoutBuilder.create(device);
-            };
-            rs64WaterMirror.pipelineLayout = mirrorLayout();
-            rs64WaterMirrorNeg.pipelineLayout = mirrorLayout();
-            std::unique_ptr<RenderShader> mirrorShader = device->createShader(CREATE_SHADER_INPUTS(RS64WaterMirrorPSBlobDXIL, RS64WaterMirrorPSBlobSPIRV, RS64WaterMirrorPSBlobSPIRV, "PSMain", shaderFormat));
-            std::unique_ptr<RenderShader> mirrorNegShader = device->createShader(CREATE_SHADER_INPUTS(RS64WaterMirrorNegPSBlobDXIL, RS64WaterMirrorNegPSBlobSPIRV, RS64WaterMirrorNegPSBlobSPIRV, "PSMain", shaderFormat));
-            compDesc.pixelShader = mirrorShader.get();
-            compDesc.renderTargetBlend[0] = add;
-            compDesc.pipelineLayout = rs64WaterMirror.pipelineLayout.get();
-            rs64WaterMirror.pipeline = device->createGraphicsPipeline(compDesc);
-            RenderBlendDesc subtract = add;
-            subtract.blendOp = RenderBlendOperation::REV_SUBTRACT;
-            compDesc.pixelShader = mirrorNegShader.get();
-            compDesc.renderTargetBlend[0] = subtract;
-            compDesc.pipelineLayout = rs64WaterMirrorNeg.pipelineLayout.get();
-            rs64WaterMirrorNeg.pipeline = device->createGraphicsPipeline(compDesc);
-
-            // Shadowed point lights: the light pass with one RayQuery per ranked light, same blends as rs64Lights.
-            rs64LightsShadowed.pipelineLayout = tracedLayout();
-            rs64LightsShadowedDebug.pipelineLayout = tracedLayout();
-            std::unique_ptr<RenderShader> lightsShadowedShader = device->createShader(CREATE_SHADER_INPUTS(RS64LightsShadowedPSBlobDXIL, RS64LightsShadowedPSBlobSPIRV, RS64LightsShadowedPSBlobSPIRV, "PSMain", shaderFormat));
-            pipelineDesc.pixelShader = lightsShadowedShader.get();
-            RenderBlendDesc tint = RenderBlendDesc::Copy();
-            tint.blendEnabled = true;
-            tint.srcBlend = RenderBlend::DEST_COLOR;
-            tint.dstBlend = RenderBlend::ONE;
-            tint.blendOp = RenderBlendOperation::ADD;
-            tint.srcBlendAlpha = RenderBlend::ZERO;
-            tint.dstBlendAlpha = RenderBlend::ONE;
-            tint.blendOpAlpha = RenderBlendOperation::ADD;
-            pipelineDesc.renderTargetBlend[0] = tint;
-            pipelineDesc.pipelineLayout = rs64LightsShadowed.pipelineLayout.get();
-            rs64LightsShadowed.pipeline = device->createGraphicsPipeline(pipelineDesc);
-            RenderGraphicsPipelineDesc shadowedHalfDesc = pipelineDesc;
-            shadowedHalfDesc.renderTargetFormat[0] = RenderFormat::R16G16B16A16_FLOAT;
-            shadowedHalfDesc.multisampling = RenderMultisampling();
-            shadowedHalfDesc.depthTargetFormat = RenderFormat::UNKNOWN;
-            shadowedHalfDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
-            rs64LightsShadowedHalf.pipelineLayout = tracedLayout();
-            shadowedHalfDesc.pipelineLayout = rs64LightsShadowedHalf.pipelineLayout.get();
-            rs64LightsShadowedHalf.pipeline = device->createGraphicsPipeline(shadowedHalfDesc);
-            RenderBlendDesc over = RenderBlendDesc::Copy();
-            over.blendEnabled = true;
-            over.srcBlend = RenderBlend::SRC_ALPHA;
-            over.dstBlend = RenderBlend::INV_SRC_ALPHA;
-            over.blendOp = RenderBlendOperation::ADD;
-            over.srcBlendAlpha = RenderBlend::ZERO;
-            over.dstBlendAlpha = RenderBlend::ONE;
-            over.blendOpAlpha = RenderBlendOperation::ADD;
-            pipelineDesc.renderTargetBlend[0] = over;
-            pipelineDesc.pipelineLayout = rs64LightsShadowedDebug.pipelineLayout.get();
-            rs64LightsShadowedDebug.pipeline = device->createGraphicsPipeline(pipelineDesc);
-
-            // Fog shafts: the fog the sun doesn't reach, subtracted from the game's fog.
-            rs64FogShafts.pipelineLayout = tracedLayout();
-            rs64FogShaftsDebug.pipelineLayout = tracedLayout();
-            std::unique_ptr<RenderShader> fogShader = device->createShader(CREATE_SHADER_INPUTS(RS64FogShaftsPSBlobDXIL, RS64FogShaftsPSBlobSPIRV, RS64FogShaftsPSBlobSPIRV, "PSMain", shaderFormat));
-            pipelineDesc.pixelShader = fogShader.get();
-            RenderBlendDesc sub = RenderBlendDesc::Copy();
-            sub.blendEnabled = true;
-            sub.srcBlend = RenderBlend::ONE;
-            sub.dstBlend = RenderBlend::ONE;
-            sub.blendOp = RenderBlendOperation::REV_SUBTRACT;
-            sub.srcBlendAlpha = RenderBlend::ZERO;
-            sub.dstBlendAlpha = RenderBlend::ONE;
-            sub.blendOpAlpha = RenderBlendOperation::ADD;
-            pipelineDesc.renderTargetBlend[0] = sub;
-            pipelineDesc.pipelineLayout = rs64FogShafts.pipelineLayout.get();
-            rs64FogShafts.pipeline = device->createGraphicsPipeline(pipelineDesc);
-
-            // Level haze: sunlit air near the camera, traced at half resolution into a float target (march length in alpha), then added (dst + src).
-            rs64HazeShafts.pipelineLayout = tracedLayout();
-            std::unique_ptr<RenderShader> hazeShader = device->createShader(CREATE_SHADER_INPUTS(RS64HazeShaftsPSBlobDXIL, RS64HazeShaftsPSBlobSPIRV, RS64HazeShaftsPSBlobSPIRV, "PSMain", shaderFormat));
-            RenderGraphicsPipelineDesc hazeHalfDesc = pipelineDesc;
-            hazeHalfDesc.pixelShader = hazeShader.get();
-            hazeHalfDesc.renderTargetFormat[0] = RenderFormat::R16G16B16A16_FLOAT;
-            hazeHalfDesc.multisampling = RenderMultisampling();
-            hazeHalfDesc.depthTargetFormat = RenderFormat::UNKNOWN;
-            hazeHalfDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
-            hazeHalfDesc.pipelineLayout = rs64HazeShafts.pipelineLayout.get();
-            rs64HazeShafts.pipeline = device->createGraphicsPipeline(hazeHalfDesc);
-            rs64HazeUpsample.pipelineLayout = tracedLayout();
-            std::unique_ptr<RenderShader> hazeUpShader = device->createShader(CREATE_SHADER_INPUTS(RS64HazeUpsamplePSBlobDXIL, RS64HazeUpsamplePSBlobSPIRV, RS64HazeUpsamplePSBlobSPIRV, "PSMain", shaderFormat));
-            RenderBlendDesc hazeAdd = sub;
-            hazeAdd.blendOp = RenderBlendOperation::ADD;
-            pipelineDesc.pixelShader = hazeUpShader.get();
-            pipelineDesc.renderTargetBlend[0] = hazeAdd;
-            pipelineDesc.pipelineLayout = rs64HazeUpsample.pipelineLayout.get();
-            rs64HazeUpsample.pipeline = device->createGraphicsPipeline(pipelineDesc);
-            pipelineDesc.pixelShader = fogShader.get();
-            pipelineDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
-            pipelineDesc.pipelineLayout = rs64FogShaftsDebug.pipelineLayout.get();
-            rs64FogShaftsDebug.pipeline = device->createGraphicsPipeline(pipelineDesc);
+    RS64TracedBuild::~RS64TracedBuild() {
+        {
+            const std::scoped_lock lock(mutex);
+            generation++;
         }
+
+        // shortcut: a compile can't be cancelled, so this waits for the current one. Quitting never gets here (_Exit), only a lost device does.
+        if (thread.joinable()) {
+            thread.join();
+        }
+    }
+
+    void RS64TracedBuild::reset(const RS64TracedInputs &inputs) {
+        const std::scoped_lock lock(mutex);
+        this->inputs = inputs;
+        generation++;
+        started = false;
+        finished = false;
+        waited = false;
+        lightsReady = false;
+        fogReady = false;
+        shadowsReady = false;
+        static_cast<RS64TracedLights &>(library) = RS64TracedLights();
+        static_cast<RS64TracedFog &>(library) = RS64TracedFog();
+        static_cast<RS64TracedShadows &>(library) = RS64TracedShadows();
+    }
+
+    void RS64TracedBuild::start() {
+        const std::scoped_lock lock(mutex);
+        startLocked();
+    }
+
+    void RS64TracedBuild::startLocked() {
+        if (started) {
+            return;
+        }
+
+        started = true;
+
+        // A dropped build still in the driver finishes first, so two never compile at once.
+        thread = std::thread([this, inputs = inputs, buildGeneration = generation, previous = std::move(thread)]() mutable {
+            if (previous.joinable()) {
+                previous.join();
+            }
+
+            run(inputs, buildGeneration);
+        });
+    }
+
+    void RS64TracedBuild::request() {
+        if (waited) {
+            return;
+        }
+
+        std::unique_lock<std::mutex> lock(mutex);
+        startLocked();
+        finishedCondition.wait_for(lock, std::chrono::seconds(3), [this]() { return finished; });
+        waited = true;
+    }
+
+    bool RS64TracedBuild::busy() {
+        const std::scoped_lock lock(mutex);
+        return started && !finished;
+    }
+
+    void RS64TracedBuild::run(RS64TracedInputs inputs, uint32_t buildGeneration) {
+        Thread::setCurrentThreadName("RT64 Traced");
+
+        const auto startTime = std::chrono::steady_clock::now();
+
+        // Hands a built group to the library, unless the build was dropped meanwhile.
+        auto buildGroup = [&](auto &target, std::atomic<bool> &ready) {
+            {
+                const std::scoped_lock lock(mutex);
+                if (buildGeneration != generation) {
+                    return false;
+                }
+            }
+
+            std::decay_t<decltype(target)> group;
+            group.build(inputs);
+
+            const std::scoped_lock lock(mutex);
+            if (buildGeneration != generation) {
+                return false;
+            }
+
+            target = std::move(group);
+            ready = true;
+            return true;
+        };
+
+        std::unique_ptr<RenderShader> fullScreenVertexShader = inputs.device->createShader(CREATE_SHADER_INPUTS(FullScreenVSBlobDXIL, FullScreenVSBlobSPIRV, FullScreenVSBlobMSL, "VSMain", inputs.shaderFormat));
+        inputs.fullScreenVertexShader = fullScreenVertexShader.get();
+
+        // Smallest shaders first: the sun shadows are the ones a slow driver can spend minutes on.
+        if (!buildGroup(static_cast<RS64TracedLights &>(library), lightsReady) || !buildGroup(static_cast<RS64TracedFog &>(library), fogReady)
+            || !buildGroup(static_cast<RS64TracedShadows &>(library), shadowsReady)) {
+            return;
+        }
+
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
+        std::fprintf(stderr, "[RT64] ray tracing shaders built in %.1f s\n", seconds);
+
+        {
+            const std::scoped_lock lock(mutex);
+            if (buildGeneration == generation) {
+                finished = true;
+                finishedCondition.notify_all();
+            }
+        }
+
+        inputs.device->savePipelineCache();
+    }
+
+    // Sets 0-2 = raster common + bindless textures (cutout alpha test), set 3 = RS64 traced resources.
+    std::unique_ptr<RenderPipelineLayout> RS64TracedInputs::createLayout() const {
+        FramebufferRendererDescriptorCommonSet commonSet(*samplerLibrary, device->getCapabilities().raytracing);
+        FramebufferRendererDescriptorTextureSet textureSet;
+        RS64TracedDescriptorSet tracedSet;
+        RenderPipelineLayoutBuilder layoutBuilder;
+        layoutBuilder.begin();
+        layoutBuilder.addDescriptorSet(commonSet);
+        layoutBuilder.addDescriptorSet(textureSet);
+        layoutBuilder.addDescriptorSet(textureSet);
+        layoutBuilder.addDescriptorSet(tracedSet);
+        layoutBuilder.end();
+        return layoutBuilder.create(device);
+    }
+
+    RenderGraphicsPipelineDesc RS64TracedInputs::createPassDesc() const {
+        RenderGraphicsPipelineDesc pipelineDesc;
+        pipelineDesc.renderTargetFormat[0] = RenderTarget::colorBufferFormat(usesHDR);
+        pipelineDesc.renderTargetCount = 1;
+        pipelineDesc.vertexShader = fullScreenVertexShader;
+        pipelineDesc.multisampling = multisampling;
+        pipelineDesc.depthTargetFormat = RenderFormat::D32_FLOAT;
+        pipelineDesc.depthEnabled = false;
+        pipelineDesc.depthWriteEnabled = false;
+        return pipelineDesc;
+    }
+
+    void RS64TracedShadows::build(const RS64TracedInputs &inputs) {
+#   ifndef __APPLE__
+        RenderDevice *device = inputs.device;
+        const RenderShaderFormat shaderFormat = inputs.shaderFormat;
+        RenderPipelineLayoutBuilder layoutBuilder;
+        rs64Shadows.pipelineLayout = inputs.createLayout();
+        rs64ShadowsDebug.pipelineLayout = inputs.createLayout();
+
+        std::unique_ptr<RenderShader> shadowsShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowsPSBlobDXIL, RS64ShadowsPSBlobSPIRV, RS64ShadowsPSBlobSPIRV, "PSMain", shaderFormat));
+        RenderGraphicsPipelineDesc pipelineDesc = inputs.createPassDesc();
+        pipelineDesc.pixelShader = shadowsShader.get();
+
+        // Darken: result = dst * src.
+        RenderBlendDesc darken = RenderBlendDesc::Copy();
+        darken.blendEnabled = true;
+        darken.srcBlend = RenderBlend::ZERO;
+        darken.dstBlend = RenderBlend::SRC_COLOR;
+        darken.blendOp = RenderBlendOperation::ADD;
+        darken.srcBlendAlpha = RenderBlend::ZERO;
+        darken.dstBlendAlpha = RenderBlend::ONE;
+        darken.blendOpAlpha = RenderBlendOperation::ADD;
+        pipelineDesc.renderTargetBlend[0] = darken;
+        pipelineDesc.pipelineLayout = rs64Shadows.pipelineLayout.get();
+        rs64Shadows.pipeline = device->createGraphicsPipeline(pipelineDesc);
+
+        pipelineDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+        pipelineDesc.pipelineLayout = rs64ShadowsDebug.pipelineLayout.get();
+        rs64ShadowsDebug.pipeline = device->createGraphicsPipeline(pipelineDesc);
+
+        // Soft shadows: trace into an RGBA16F mask (shadow, blur radius, view distance), blur H into a ping texture, blur V and darken the colour target.
+        rs64ShadowsSoft.pipelineLayout = inputs.createLayout();
+        std::unique_ptr<RenderShader> softShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowsSoftPSBlobDXIL, RS64ShadowsSoftPSBlobSPIRV, RS64ShadowsSoftPSBlobSPIRV, "PSMain", shaderFormat));
+        RenderGraphicsPipelineDesc maskDesc = pipelineDesc;
+        maskDesc.pixelShader = softShader.get();
+        // Three targets: mask (shadow, radius, distance code, AO), indirect light (GI + reflections rgb) and the horizon mirror's (RS64TraceOut).
+        maskDesc.renderTargetCount = 3;
+        maskDesc.renderTargetFormat[0] = RenderFormat::R16G16B16A16_FLOAT;
+        maskDesc.renderTargetFormat[1] = RenderFormat::R16G16B16A16_FLOAT;
+        maskDesc.renderTargetFormat[2] = RenderFormat::R32G32B32A32_FLOAT;
+        maskDesc.multisampling = RenderMultisampling();
+        maskDesc.depthTargetFormat = RenderFormat::UNKNOWN;
+        maskDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+        maskDesc.renderTargetBlend[1] = RenderBlendDesc::Copy();
+        maskDesc.renderTargetBlend[2] = RenderBlendDesc::Copy();
+        maskDesc.pipelineLayout = rs64ShadowsSoft.pipelineLayout.get();
+        rs64ShadowsSoft.pipeline = device->createGraphicsPipeline(maskDesc);
+        maskDesc.renderTargetCount = 2;
+
+        RS64ShadowBlurDescriptorSet blurSet;
+        auto blurLayout = [&]() {
+            layoutBuilder.begin();
+            layoutBuilder.addDescriptorSet(blurSet);
+            layoutBuilder.end();
+            return layoutBuilder.create(device);
+        };
+        rs64ShadowBlurH.pipelineLayout = blurLayout();
+        rs64ShadowBlurV.pipelineLayout = blurLayout();
+        rs64ShadowBlurVDebug.pipelineLayout = blurLayout();
+        rs64ShadowBlurWater.pipelineLayout = blurLayout();
+        std::unique_ptr<RenderShader> blurHShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowBlurPSBlobDXIL, RS64ShadowBlurPSBlobSPIRV, RS64ShadowBlurPSBlobSPIRV, "PSMain", shaderFormat));
+        std::unique_ptr<RenderShader> blurVShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowBlurVPSBlobDXIL, RS64ShadowBlurVPSBlobSPIRV, RS64ShadowBlurVPSBlobSPIRV, "PSMain", shaderFormat));
+        maskDesc.pixelShader = blurHShader.get();
+        maskDesc.pipelineLayout = rs64ShadowBlurH.pipelineLayout.get();
+        rs64ShadowBlurH.pipeline = device->createGraphicsPipeline(maskDesc);
+        // Temporal accumulation of AO and indirect light, between the trace and the H blur (same two targets).
+        RS64ShadowTemporalDescriptorSet temporalSet;
+        layoutBuilder.begin();
+        layoutBuilder.addDescriptorSet(temporalSet);
+        layoutBuilder.end();
+        rs64ShadowTemporal.pipelineLayout = layoutBuilder.create(device);
+        std::unique_ptr<RenderShader> temporalShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowTemporalPSBlobDXIL, RS64ShadowTemporalPSBlobSPIRV, RS64ShadowTemporalPSBlobSPIRV, "PSMain", shaderFormat));
+        maskDesc.pixelShader = temporalShader.get();
+        maskDesc.pipelineLayout = rs64ShadowTemporal.pipelineLayout.get();
+        rs64ShadowTemporal.pipeline = device->createGraphicsPipeline(maskDesc);
+        // Compose: result = dst * src + dst * srcA = dst * dark * (1 + indirect), see rs64lights::composeFactor.
+        RenderBlendDesc compose = RenderBlendDesc::Copy();
+        compose.blendEnabled = true;
+        compose.srcBlend = RenderBlend::DEST_COLOR;
+        compose.dstBlend = RenderBlend::SRC_ALPHA;
+        compose.blendOp = RenderBlendOperation::ADD;
+        compose.srcBlendAlpha = RenderBlend::ZERO;
+        compose.dstBlendAlpha = RenderBlend::ONE;
+        compose.blendOpAlpha = RenderBlendOperation::ADD;
+        RenderGraphicsPipelineDesc compDesc = pipelineDesc;
+        compDesc.pixelShader = blurVShader.get();
+        compDesc.renderTargetBlend[0] = compose;
+        compDesc.pipelineLayout = rs64ShadowBlurV.pipelineLayout.get();
+        rs64ShadowBlurV.pipeline = device->createGraphicsPipeline(compDesc);
+
+        // Water reflections: added after the compose (result = dst + src), as an absolute colour the UNORM compose factors cannot carry.
+        std::unique_ptr<RenderShader> blurWaterShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowBlurWaterPSBlobDXIL, RS64ShadowBlurWaterPSBlobSPIRV, RS64ShadowBlurWaterPSBlobSPIRV, "PSMain", shaderFormat));
+        RenderBlendDesc add = compose;
+        add.srcBlend = RenderBlend::ONE;
+        add.dstBlend = RenderBlend::ONE;
+        compDesc.pixelShader = blurWaterShader.get();
+        compDesc.renderTargetBlend[0] = add;
+        compDesc.pipelineLayout = rs64ShadowBlurWater.pipelineLayout.get();
+        rs64ShadowBlurWater.pipeline = device->createGraphicsPipeline(compDesc);
+        compDesc.pixelShader = blurVShader.get();
+        compDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+        compDesc.pipelineLayout = rs64ShadowBlurVDebug.pipelineLayout.get();
+        rs64ShadowBlurVDebug.pipeline = device->createGraphicsPipeline(compDesc);
+
+        // HDR sun visibility into the emissive mask's alpha (same format and samples as the colour target), its glow rgb kept.
+        std::unique_ptr<RenderShader> blurSunShader = device->createShader(CREATE_SHADER_INPUTS(RS64ShadowBlurSunPSBlobDXIL, RS64ShadowBlurSunPSBlobSPIRV, RS64ShadowBlurSunPSBlobSPIRV, "PSMain", shaderFormat));
+        rs64ShadowBlurSun.pipelineLayout = blurLayout();
+        compDesc.pixelShader = blurSunShader.get();
+        compDesc.renderTargetBlend[0].renderTargetWriteMask = uint8_t(RenderColorWriteEnable::ALPHA);
+        compDesc.pipelineLayout = rs64ShadowBlurSun.pipelineLayout.get();
+        rs64ShadowBlurSun.pipeline = device->createGraphicsPipeline(compDesc);
+
+        // Horizon mirror after the view's late draws: the signed difference as an add (dst + src) and a reverse subtract (dst - src), alpha kept.
+        RS64WaterMirrorDescriptorSet mirrorSet;
+        auto mirrorLayout = [&]() {
+            layoutBuilder.begin();
+            layoutBuilder.addDescriptorSet(mirrorSet);
+            layoutBuilder.end();
+            return layoutBuilder.create(device);
+        };
+        rs64WaterMirror.pipelineLayout = mirrorLayout();
+        rs64WaterMirrorNeg.pipelineLayout = mirrorLayout();
+        std::unique_ptr<RenderShader> mirrorShader = device->createShader(CREATE_SHADER_INPUTS(RS64WaterMirrorPSBlobDXIL, RS64WaterMirrorPSBlobSPIRV, RS64WaterMirrorPSBlobSPIRV, "PSMain", shaderFormat));
+        std::unique_ptr<RenderShader> mirrorNegShader = device->createShader(CREATE_SHADER_INPUTS(RS64WaterMirrorNegPSBlobDXIL, RS64WaterMirrorNegPSBlobSPIRV, RS64WaterMirrorNegPSBlobSPIRV, "PSMain", shaderFormat));
+        compDesc.pixelShader = mirrorShader.get();
+        compDesc.renderTargetBlend[0] = add;
+        compDesc.pipelineLayout = rs64WaterMirror.pipelineLayout.get();
+        rs64WaterMirror.pipeline = device->createGraphicsPipeline(compDesc);
+        RenderBlendDesc subtract = add;
+        subtract.blendOp = RenderBlendOperation::REV_SUBTRACT;
+        compDesc.pixelShader = mirrorNegShader.get();
+        compDesc.renderTargetBlend[0] = subtract;
+        compDesc.pipelineLayout = rs64WaterMirrorNeg.pipelineLayout.get();
+        rs64WaterMirrorNeg.pipeline = device->createGraphicsPipeline(compDesc);
+#   endif
+    }
+
+    // Shadowed point lights: the light pass with one RayQuery per ranked light, same blends as rs64Lights.
+    void RS64TracedLights::build(const RS64TracedInputs &inputs) {
+#   ifndef __APPLE__
+        RenderDevice *device = inputs.device;
+        const RenderShaderFormat shaderFormat = inputs.shaderFormat;
+        rs64LightsShadowed.pipelineLayout = inputs.createLayout();
+        rs64LightsShadowedDebug.pipelineLayout = inputs.createLayout();
+        std::unique_ptr<RenderShader> lightsShadowedShader = device->createShader(CREATE_SHADER_INPUTS(RS64LightsShadowedPSBlobDXIL, RS64LightsShadowedPSBlobSPIRV, RS64LightsShadowedPSBlobSPIRV, "PSMain", shaderFormat));
+        RenderGraphicsPipelineDesc pipelineDesc = inputs.createPassDesc();
+        pipelineDesc.pixelShader = lightsShadowedShader.get();
+        RenderBlendDesc tint = RenderBlendDesc::Copy();
+        tint.blendEnabled = true;
+        tint.srcBlend = RenderBlend::DEST_COLOR;
+        tint.dstBlend = RenderBlend::ONE;
+        tint.blendOp = RenderBlendOperation::ADD;
+        tint.srcBlendAlpha = RenderBlend::ZERO;
+        tint.dstBlendAlpha = RenderBlend::ONE;
+        tint.blendOpAlpha = RenderBlendOperation::ADD;
+        pipelineDesc.renderTargetBlend[0] = tint;
+        pipelineDesc.pipelineLayout = rs64LightsShadowed.pipelineLayout.get();
+        rs64LightsShadowed.pipeline = device->createGraphicsPipeline(pipelineDesc);
+        RenderGraphicsPipelineDesc shadowedHalfDesc = pipelineDesc;
+        shadowedHalfDesc.renderTargetFormat[0] = RenderFormat::R16G16B16A16_FLOAT;
+        shadowedHalfDesc.multisampling = RenderMultisampling();
+        shadowedHalfDesc.depthTargetFormat = RenderFormat::UNKNOWN;
+        shadowedHalfDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+        rs64LightsShadowedHalf.pipelineLayout = inputs.createLayout();
+        shadowedHalfDesc.pipelineLayout = rs64LightsShadowedHalf.pipelineLayout.get();
+        rs64LightsShadowedHalf.pipeline = device->createGraphicsPipeline(shadowedHalfDesc);
+        RenderBlendDesc over = RenderBlendDesc::Copy();
+        over.blendEnabled = true;
+        over.srcBlend = RenderBlend::SRC_ALPHA;
+        over.dstBlend = RenderBlend::INV_SRC_ALPHA;
+        over.blendOp = RenderBlendOperation::ADD;
+        over.srcBlendAlpha = RenderBlend::ZERO;
+        over.dstBlendAlpha = RenderBlend::ONE;
+        over.blendOpAlpha = RenderBlendOperation::ADD;
+        pipelineDesc.renderTargetBlend[0] = over;
+        pipelineDesc.pipelineLayout = rs64LightsShadowedDebug.pipelineLayout.get();
+        rs64LightsShadowedDebug.pipeline = device->createGraphicsPipeline(pipelineDesc);
+#   endif
+    }
+
+    void RS64TracedFog::build(const RS64TracedInputs &inputs) {
+#   ifndef __APPLE__
+        RenderDevice *device = inputs.device;
+        const RenderShaderFormat shaderFormat = inputs.shaderFormat;
+
+        // Fog shafts: the fog the sun doesn't reach, subtracted from the game's fog.
+        rs64FogShafts.pipelineLayout = inputs.createLayout();
+        rs64FogShaftsDebug.pipelineLayout = inputs.createLayout();
+        std::unique_ptr<RenderShader> fogShader = device->createShader(CREATE_SHADER_INPUTS(RS64FogShaftsPSBlobDXIL, RS64FogShaftsPSBlobSPIRV, RS64FogShaftsPSBlobSPIRV, "PSMain", shaderFormat));
+        RenderGraphicsPipelineDesc pipelineDesc = inputs.createPassDesc();
+        pipelineDesc.pixelShader = fogShader.get();
+        RenderBlendDesc sub = RenderBlendDesc::Copy();
+        sub.blendEnabled = true;
+        sub.srcBlend = RenderBlend::ONE;
+        sub.dstBlend = RenderBlend::ONE;
+        sub.blendOp = RenderBlendOperation::REV_SUBTRACT;
+        sub.srcBlendAlpha = RenderBlend::ZERO;
+        sub.dstBlendAlpha = RenderBlend::ONE;
+        sub.blendOpAlpha = RenderBlendOperation::ADD;
+        pipelineDesc.renderTargetBlend[0] = sub;
+        pipelineDesc.pipelineLayout = rs64FogShafts.pipelineLayout.get();
+        rs64FogShafts.pipeline = device->createGraphicsPipeline(pipelineDesc);
+
+        // Level haze: sunlit air near the camera, traced at half resolution into a float target (march length in alpha), then added (dst + src).
+        rs64HazeShafts.pipelineLayout = inputs.createLayout();
+        std::unique_ptr<RenderShader> hazeShader = device->createShader(CREATE_SHADER_INPUTS(RS64HazeShaftsPSBlobDXIL, RS64HazeShaftsPSBlobSPIRV, RS64HazeShaftsPSBlobSPIRV, "PSMain", shaderFormat));
+        RenderGraphicsPipelineDesc hazeHalfDesc = pipelineDesc;
+        hazeHalfDesc.pixelShader = hazeShader.get();
+        hazeHalfDesc.renderTargetFormat[0] = RenderFormat::R16G16B16A16_FLOAT;
+        hazeHalfDesc.multisampling = RenderMultisampling();
+        hazeHalfDesc.depthTargetFormat = RenderFormat::UNKNOWN;
+        hazeHalfDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+        hazeHalfDesc.pipelineLayout = rs64HazeShafts.pipelineLayout.get();
+        rs64HazeShafts.pipeline = device->createGraphicsPipeline(hazeHalfDesc);
+        rs64HazeUpsample.pipelineLayout = inputs.createLayout();
+        std::unique_ptr<RenderShader> hazeUpShader = device->createShader(CREATE_SHADER_INPUTS(RS64HazeUpsamplePSBlobDXIL, RS64HazeUpsamplePSBlobSPIRV, RS64HazeUpsamplePSBlobSPIRV, "PSMain", shaderFormat));
+        RenderBlendDesc hazeAdd = sub;
+        hazeAdd.blendOp = RenderBlendOperation::ADD;
+        pipelineDesc.pixelShader = hazeUpShader.get();
+        pipelineDesc.renderTargetBlend[0] = hazeAdd;
+        pipelineDesc.pipelineLayout = rs64HazeUpsample.pipelineLayout.get();
+        rs64HazeUpsample.pipeline = device->createGraphicsPipeline(pipelineDesc);
+        pipelineDesc.pixelShader = fogShader.get();
+        pipelineDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+        pipelineDesc.pipelineLayout = rs64FogShaftsDebug.pipelineLayout.get();
+        rs64FogShaftsDebug.pipeline = device->createGraphicsPipeline(pipelineDesc);
 #   endif
     }
 };
