@@ -71,7 +71,7 @@ namespace RT64 {
 
         uint64_t TMEM[RDP_TMEM_WORDS] = {};
 
-        // Id of the load that last wrote each TMEM word; texture hashing skips words older than the tile's own load.
+        // Id of the load that last wrote each TMEM word, 0 for a palette load. Texture hashing skips words older than the tile's own load.
         uint32_t tmemWordTags[RDP_TMEM_WORDS] = {};
         uint32_t tmemLoadTag = 0;
         LoadTexture texture = {};

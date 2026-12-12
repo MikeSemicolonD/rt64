@@ -610,11 +610,15 @@ namespace RT64 {
             // Load into TMEM.
             uint8_t *TMEM8 = reinterpret_cast<uint8_t *>(TMEM);
             const uint8_t *RDRAM = state->RDRAM;
+
+            // Tag 0: a texture whose sampled area runs past its own data into a palette must not hash the palette, which changes between draws.
+            ++tmemLoadTag;
+
             if (RGBA32) {
-                loadToTMEMCommon<true, false, true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordsPerRow, rowCount, 0, tmemWordTags, ++tmemLoadTag);
+                loadToTMEMCommon<true, false, true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordsPerRow, rowCount, 0, tmemWordTags, 0);
             }
             else {
-                loadToTMEMCommon<false, false, true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordsPerRow, rowCount, 0, tmemWordTags, ++tmemLoadTag);
+                loadToTMEMCommon<false, false, true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordsPerRow, rowCount, 0, tmemWordTags, 0);
             }
         }
     }

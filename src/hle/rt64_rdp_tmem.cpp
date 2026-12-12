@@ -17,6 +17,25 @@
 #include "rt64_state.h"
 
 namespace RT64 {
+    // Hash texel words written before this tile's own load as zero: a partial load leaves stale bytes from earlier textures in the sampled area, and they differ run to run. ROGUESQ_TEX_HASH_ALL_TMEM=1 restores upstream hashing.
+    static void copyTMEMForHash(const RDP &rdp, const LoadTile &loadTile, uint32_t tlut, uint64_t (&hashTMEM)[RDP_TMEM_WORDS]) {
+        memcpy(hashTMEM, rdp.TMEM, sizeof(hashTMEM));
+
+        static const bool hashAllTMEM = rs64env::on("ROGUESQ_TEX_HASH_ALL_TMEM");
+        if (hashAllTMEM) {
+            return;
+        }
+
+        const bool RGBA32 = (loadTile.siz == G_IM_SIZ_32b) && (loadTile.fmt == G_IM_FMT_RGBA);
+        const uint32_t texelWords = ((tlut > 0) && !RGBA32) ? (RDP_TMEM_WORDS >> 1) : RDP_TMEM_WORDS;
+        const uint32_t baseTag = rdp.tmemWordTags[loadTile.tmem & RDP_TMEM_MASK64];
+        for (uint32_t i = 0; i < texelWords; i++) {
+            if (static_cast<int32_t>(rdp.tmemWordTags[i] - baseTag) < 0) {
+                hashTMEM[i] = 0;
+            }
+        }
+    }
+
     // TextureManager
 
     void TextureManager::uploadEmpty(State *state, TextureCache *textureCache, uint64_t creationFrame, uint16_t width, uint16_t height, uint64_t replacementHash) {
@@ -30,7 +49,16 @@ namespace RT64 {
         XXH3_state_t xxh3;
         XXH3_64bits_reset(&xxh3);
         const uint8_t *TMEM = reinterpret_cast<const uint8_t *>(state->rdp->TMEM);
-        XXH3_64bits_update(&xxh3, &TMEM[byteOffset], byteCount);
+
+        // A palette upload passes no tile size and hashes its bytes as they are.
+        uint64_t hashTMEM[RDP_TMEM_WORDS];
+        const bool isTile = (width > 0) && (height > 0);
+        if (isTile) {
+            copyTMEMForHash(*state->rdp, loadTile, tlut, hashTMEM);
+        }
+
+        const uint8_t *hashBytes = isTile ? reinterpret_cast<const uint8_t *>(hashTMEM) : TMEM;
+        XXH3_64bits_update(&xxh3, &hashBytes[byteOffset], byteCount);
         XXH3_64bits_update(&xxh3, &byteOffset, sizeof(byteOffset));
         XXH3_64bits_update(&xxh3, &byteCount, sizeof(byteCount));
         const uint64_t hash = XXH3_64bits_digest(&xxh3);
@@ -82,22 +110,10 @@ namespace RT64 {
         }
 
         if (!memoHit) {
-            // Hash texel words written before this tile's own load as zero: a partial load leaves stale bytes from earlier textures in the sampled area, and they differ run to run. ROGUESQ_TEX_HASH_ALL_TMEM=1 restores upstream hashing.
-            static const bool hashAllTMEM = rs64env::on("ROGUESQ_TEX_HASH_ALL_TMEM");
             uint64_t hashTMEM[RDP_TMEM_WORDS];
-            if (!hashAllTMEM) {
-                memcpy(hashTMEM, state->rdp->TMEM, sizeof(hashTMEM));
-                const bool RGBA32 = (loadTile.siz == G_IM_SIZ_32b) && (loadTile.fmt == G_IM_FMT_RGBA);
-                const uint32_t texelWords = ((tlut > 0) && !RGBA32) ? (RDP_TMEM_WORDS >> 1) : RDP_TMEM_WORDS;
-                const uint32_t baseTag = state->rdp->tmemWordTags[loadTile.tmem & RDP_TMEM_MASK64];
-                for (uint32_t i = 0; i < texelWords; i++) {
-                    if (static_cast<int32_t>(state->rdp->tmemWordTags[i] - baseTag) < 0) {
-                        hashTMEM[i] = 0;
-                    }
-                }
-            }
+            copyTMEMForHash(*state->rdp, loadTile, tlut, hashTMEM);
 
-            hash = TMEMHasher::hash(hashAllTMEM ? TMEM : reinterpret_cast<const uint8_t *>(hashTMEM), loadTile, width, height, tlut, TMEMHasher::CurrentHashVersion);
+            hash = TMEMHasher::hash(reinterpret_cast<const uint8_t *>(hashTMEM), loadTile, width, height, tlut, TMEMHasher::CurrentHashVersion);
             if (s_memo.size() < 16) {
                 s_memo.push_back({ loadTile, width, height, tlut, hash });
             }
