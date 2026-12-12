@@ -420,6 +420,7 @@ set (SOURCES
     "${PROJECT_SOURCE_DIR}/src/common/rt64_mapped_file.cpp"
     "${PROJECT_SOURCE_DIR}/src/common/rt64_math.cpp"
     "${PROJECT_SOURCE_DIR}/src/common/rt64_profiling_timer.cpp"
+    "${PROJECT_SOURCE_DIR}/src/common/rt64_bc_unpack.cpp"
     "${PROJECT_SOURCE_DIR}/src/common/rt64_replacement_database.cpp"
     "${PROJECT_SOURCE_DIR}/src/common/rt64_thread.cpp"
     "${PROJECT_SOURCE_DIR}/src/common/rt64_timer.cpp"

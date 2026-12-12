@@ -12,6 +12,7 @@
 // Needs to be included before other headers.
 #include "gbi/rt64_f3d.h"
 
+#include "common/rt64_bc_unpack.h"
 #include "common/rt64_filesystem_directory.h"
 #include "common/rt64_filesystem_zip.h"
 #include "common/rt64_load_types.h"
@@ -566,6 +567,19 @@ namespace RT64 {
         commandList->copyTextureRegion(RenderTextureCopyLocation::Subresource(dstTexture->texture.get()), RenderTextureCopyLocation::PlacedFootprint(dstUploadResource.get(), dstTexture->format, width, height, 1, alignedRowWidth));
     }
 
+    // ROGUESQ_UNPACK_BC_TEXTURES=1 takes the path of a GPU without BC support on any GPU.
+    static bool needsBCUnpack(const RenderDevice *device) {
+        static const bool forced = rs64env::on("ROGUESQ_UNPACK_BC_TEXTURES");
+        const bool unpack = forced || !device->getCapabilities().textureCompressionBC;
+
+        static std::once_flag logged;
+        if (unpack) {
+            std::call_once(logged, []() { fprintf(stderr, "[RT64] unpacking BC compressed replacement textures on the CPU\n"); });
+        }
+
+        return unpack;
+    }
+
     static RenderTextureDimension toRenderDimension(ddspp::TextureType type) {
         switch (type) {
         case ddspp::Texture1D:
@@ -938,7 +952,16 @@ namespace RT64 {
         bool loadedTexture = false;
         switch (magicNumber) {
         case ddspp::DDS_MAGIC:
-            loadedTexture = TextureCache::setDDS(replacementTexture, device, commandList, fileBytes.data(), fileBytes.size(), dstUploadResource, resourcePool, uploadResourcePoolMutex);
+            if (needsBCUnpack(device) && BCUnpack::isCompressedDDS(fileBytes.data(), fileBytes.size())) {
+                std::vector<uint8_t> unpackedBytes;
+                if (BCUnpack::unpackDDS(fileBytes.data(), fileBytes.size(), unpackedBytes)) {
+                    loadedTexture = TextureCache::setDDS(replacementTexture, device, commandList, unpackedBytes.data(), unpackedBytes.size(), dstUploadResource, resourcePool, uploadResourcePoolMutex);
+                }
+            }
+            else {
+                loadedTexture = TextureCache::setDDS(replacementTexture, device, commandList, fileBytes.data(), fileBytes.size(), dstUploadResource, resourcePool, uploadResourcePoolMutex);
+            }
+
             break;
         case PNG_MAGIC: {
             int width, height;
@@ -1562,6 +1585,14 @@ namespace RT64 {
                 }
 
                 if (fileSystems[i]->load(ReplacementLowMipCacheFilename, mipCacheBytes)) {
+                    if (needsBCUnpack(copyWorker->device)) {
+                        // A damaged cache is passed on as it is, so the loader below rejects it.
+                        std::vector<uint8_t> unpackedBytes;
+                        if (BCUnpack::unpackLowMipCache(mipCacheBytes.data(), mipCacheBytes.size(), unpackedBytes)) {
+                            mipCacheBytes = std::move(unpackedBytes);
+                        }
+                    }
+
                     uploadBuffers.emplace_back();
                     if (!setLowMipCache(copyWorker->device, loaderCommandList.get(), mipCacheBytes.data(), mipCacheBytes.size(), uploadBuffers.back(), textureMap.replacementMap.lowMipCacheTextures, totalMemory)) {
                         fprintf(stderr, "Failed to load low mip cache.\n");
