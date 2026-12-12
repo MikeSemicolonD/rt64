@@ -201,6 +201,36 @@ namespace rs64lights {
         return (m.alphaCompare || m.cvgXAlpha) ? CasterCutout : CasterOpaque;
     }
 
+    // Puts the far side of a see-through convex mesh before its near side, each side keeping its order. The game draws a shield dome's panels in a fixed
+    // order, so a near panel drawn before the far one behind it blended the wrong way round and stood out as a block. clip(v, out) gives vertex v's clip x, y, w.
+    template <class Clip>
+    void farSideFirst(uint32_t* indices, size_t triangles, Clip&& clip) {
+        std::vector<uint32_t> sides[2];
+        double depth[2] = {};
+
+        for (size_t t = 0; t < triangles; ++t) {
+            float p[3][3];
+            for (int k = 0; k < 3; ++k) {
+                clip(indices[t * 3 + k], p[k]);
+            }
+
+            // The facing as a homogeneous determinant, which holds for a triangle that crosses the camera plane.
+            const double det = double(p[0][0]) * (double(p[1][1]) * p[2][2] - double(p[2][1]) * p[1][2])
+                - double(p[0][1]) * (double(p[1][0]) * p[2][2] - double(p[2][0]) * p[1][2])
+                + double(p[0][2]) * (double(p[1][0]) * p[2][1] - double(p[2][0]) * p[1][1]);
+            const int side = (det < 0.0) ? 1 : 0;
+            sides[side].insert(sides[side].end(), indices + t * 3, indices + t * 3 + 3);
+            depth[side] += double(p[0][2]) + p[1][2] + p[2][2];
+        }
+
+        if (sides[0].empty() || sides[1].empty()) {
+            return;
+        }
+
+        const int farSide = (depth[0] / double(sides[0].size()) >= depth[1] / double(sides[1].size())) ? 0 : 1;
+        std::copy(sides[1 - farSide].begin(), sides[1 - farSide].end(), std::copy(sides[farSide].begin(), sides[farSide].end(), indices));
+    }
+
     // Reference for the threshold RS64Trace.hlsli computes itself: raster discards alpha < blend alpha for G_AC_THRESHOLD; dither and coverage x alpha use the midpoint.
     inline float cutoutThreshold(bool thresholdCompare, float blendAlpha) {
         return thresholdCompare ? blendAlpha : 0.5f;

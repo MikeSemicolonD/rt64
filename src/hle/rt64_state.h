@@ -157,6 +157,7 @@ namespace RT64 {
         void finishRDRAMUpload();
         void rs64CallTextureAverage(Workload &workload, uint32_t callIndex);
         void rs64ApplySpriteEmissions(Workload &workload, uint32_t loadCount);
+        void rs64OrderShields(Workload &workload);
         bool rs64SkyPin();
         void rs64LogDrawStateProbes();
         void rs64SyncLightPresets(Workload &workload, int presetLevel);

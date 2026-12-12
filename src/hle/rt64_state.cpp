@@ -926,6 +926,42 @@ namespace RT64 {
         }
     }
 
+    // The shield dome's draws (untextured, double-sided, see-through; one per panel or two, as each sets its prim colour) get their far side first.
+    void State::rs64OrderShields(Workload &workload) {
+        const auto shield = [](const DrawCall &c) {
+            return (c.colorCombiner.L == 0xFCFFFFFFu) && (c.colorCombiner.H == 0xFFFE7638u) && (c.otherMode.L == 0xC8124A50u) && (c.minWorldMatrix == c.maxWorldMatrix);
+        };
+
+        for (uint32_t f = 0; f < workload.fbPairCount; f++) {
+            FramebufferPair &fbPair = workload.fbPairs[f];
+            for (uint32_t p = 0; p < fbPair.projectionCount; p++) {
+                Projection &proj = fbPair.projections[p];
+                if (proj.type != Projection::Type::Perspective) {
+                    continue;
+                }
+
+                for (uint32_t d = 0; d < proj.gameCallCount; d++) {
+                    const GameCall &first = proj.gameCalls[d];
+                    if (!shield(first.callDesc)) {
+                        continue;
+                    }
+
+                    uint32_t triangles = first.callDesc.triangleCount;
+                    while ((d + 1 < proj.gameCallCount) && shield(proj.gameCalls[d + 1].callDesc) && (proj.gameCalls[d + 1].callDesc.minWorldMatrix == first.callDesc.minWorldMatrix)) {
+                        triangles += proj.gameCalls[++d].callDesc.triangleCount;
+                    }
+
+                    rs64lights::farSideFirst(&workload.drawData.faceIndices[first.meshDesc.faceIndicesStart], triangles, [&](uint32_t v, float out[3]) {
+                        const hlslpp::float4 &c = workload.drawData.posTransformed[v];
+                        out[0] = c.x;
+                        out[1] = c.y;
+                        out[2] = c.w;
+                    });
+                }
+            }
+        }
+    }
+
     // A call's owed hit colour (rs64CallTex w bit 4): its render tile's average from TMEM as the call sees it. TMEM only changes through loads,
     // each bumping tmemLoadTag, so calls between two loads reuse an average of the same tile.
     void State::rs64CallTextureAverage(Workload &workload, uint32_t callIndex) {
@@ -1593,6 +1629,7 @@ namespace RT64 {
         workload.drawData.gpuTiles.resize(workload.drawData.callTiles.size());
 
         // Start uploading the entire draw data for all the framebuffer pairs that were processed.
+        rs64OrderShields(workload);
         workload.updateDrawDataRanges();
         workload.uploadDrawData(ext.framebufferGraphicsWorker, ext.drawDataUploader);
         workload.updateOutputBuffers(ext.framebufferGraphicsWorker);
