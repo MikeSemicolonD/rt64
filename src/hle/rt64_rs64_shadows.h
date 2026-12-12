@@ -226,6 +226,8 @@ namespace rs64lights {
     constexpr uint32_t CutoutTranslucent = 1u;
     // The sky dome: only water reflection rays looking for the sky off screen meet it (RS64Trace.hlsli rs64TracedSky).
     constexpr uint32_t CutoutSky = 2u;
+    // An emissive draw that writes no depth (an engine's exhaust card): only the camera's ray meets it, for its opacity (RS64Trace.hlsli rs64GlowCover).
+    constexpr uint32_t CutoutGlow = 3u;
 
     // Average vertex colour of up to 16 of a draw's triangles' first vertices: rgb8 in bits 8-31 of the cutout flags, alpha in bits 2-7 (6 bits).
     // The shade input of a translucent draw's colour combiner in reflections.

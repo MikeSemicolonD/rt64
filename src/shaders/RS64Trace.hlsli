@@ -176,6 +176,38 @@ float4 rs64TranslucentHit(uint instanceId, uint prim, float2 bary, uint count) {
     return float4(saturate(c.rgb), max(saturate(c.a), 1.0e-3f));
 }
 
+// The combined opacity of the depthless glows (cutouts flagged 3) the camera sees in direction d within dist; 1 where the scene has no cutouts to sample.
+float rs64GlowCover(float3 d, float dist, uint count) {
+    if (count == 0) {
+        return 1.0f;
+    }
+
+    RayDesc r;
+    r.Origin = float3(0.0f, 0.0f, 0.0f);
+    r.Direction = d;
+    r.TMin = 0.0f;
+    r.TMax = dist;
+    float through = 1.0f;
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    q.TraceRayInline(gScene, RAY_FLAG_NONE, 0x04, r);
+    while (q.Proceed()) {
+        if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            continue;
+        }
+
+        const uint prim = q.CandidatePrimitiveIndex();
+        const RS64CutoutDraw glow = gCutoutDraws[rs64CutoutDrawFor(prim, count)];
+        if ((glow.flags & 3u) == 3u) {
+            float4 texel0;
+            float4 texel1;
+            rs64CutoutTexels(glow, prim, q.CandidateTriangleBarycentrics(), rs64TwoTexels(glow), texel0, texel1);
+            through *= 1.0f - saturate(rs64TranslucentCombined(glow, texel0, texel1, rs64CutoutShade(glow)).a);
+        }
+    }
+
+    return 1.0f - through;
+}
+
 // The sky dome in camera-space direction d as the game textures it: a ray from the camera meets the dome's traced triangles (cutouts flagged 2).
 // Only the flag is tested in the query loop and the texture is sampled once, at the hit.
 bool rs64TracedSky(float3 d, uint count, out float3 rgb) {
@@ -192,7 +224,7 @@ bool rs64TracedSky(float3 d, uint count, out float3 rgb) {
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     q.TraceRayInline(gScene, RAY_FLAG_NONE, 0x04, r);
     while (q.Proceed()) {
-        if ((q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && ((gCutoutDraws[rs64CutoutDrawFor(q.CandidatePrimitiveIndex(), count)].flags & 2u) != 0u)) {
+        if ((q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && ((gCutoutDraws[rs64CutoutDrawFor(q.CandidatePrimitiveIndex(), count)].flags & 3u) == 2u)) {
             q.CommitNonOpaqueTriangleHit();
         }
     }

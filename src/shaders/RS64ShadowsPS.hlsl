@@ -358,12 +358,12 @@ float3 rs64HitIdColor(uint id) {
     return (id == 0) ? float3(1, 0, 0) : (id == 1) ? float3(0, 1, 0) : (id == 2) ? float3(0, 0, 1) : (id == 7) ? float3(1, 1, 1) : float3(0.5f, 0.5f, 0.5f);
 }
 
-// The pixel shows an emissive draw (an emissive light preset, a glow card): the camera's ray meets the emissive instance (7, mask 0x80) at the
-// pixel's own depth, or in front of it for a draw that writes no depth (tag 252, a shuttle's translucent exhaust). Those keep their drawn colour,
-// with no shadow, AO or bounce light.
-bool rs64EmissiveReceiver(RS64Receiver rc) {
+// How much of the pixel shows an emissive draw (an emissive light preset, a glow card), which keeps its drawn colour with no shadow, AO, bounce light or
+// reflection: 1 when the camera's ray meets the emissive instance (7, mask 0x80) at the pixel's own depth. A draw in front of it that writes no depth
+// (tag 252, an engine's translucent exhaust) covers it by its texture's opacity: the clear corners of its card show the surface behind.
+float rs64EmissiveCover(RS64Receiver rc) {
     if (gShadows.hitParams.y == 0) {
-        return false;
+        return 0.0f;
     }
 
     RayDesc r;
@@ -375,10 +375,14 @@ bool rs64EmissiveReceiver(RS64Receiver rc) {
     q.TraceRayInline(gScene, RAY_FLAG_NONE, 0x80, r);
     q.Proceed();
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
-        return false;
+        return 0.0f;
     }
 
-    return (q.CommittedRayT() >= rc.dist * 0.98f) || ((gEmissiveColors[rs64HitEntry(q.CommittedPrimitiveIndex(), gShadows.hitParams.y, true)].y >> 24) == 252u);
+    if ((gEmissiveColors[rs64HitEntry(q.CommittedPrimitiveIndex(), gShadows.hitParams.y, true)].y >> 24) == 252u) {
+        return rs64GlowCover(r.Direction, rc.dist, gShadows.cutoutDrawCount);
+    }
+
+    return (q.CommittedRayT() >= rc.dist * 0.98f) ? 1.0f : 0.0f;
 }
 
 // What water reflection ray r meets past a translucent hit at t (water point p), translucent draws aside: the next hit as the frame draws it or its
@@ -426,7 +430,8 @@ RS64TraceOut PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) {
     o.mask = float4(0.0f, 0.0f, rc.sky ? 65000.0f : (rc.dist / 64.0f), 0.0f);
     o.indirect = float4(0.0f, 0.0f, 0.0f, 0.0f);
     o.mirror = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    if (rc.sky || rs64EmissiveReceiver(rc)) {
+    const float surfaceShare = rc.sky ? 0.0f : (1.0f - rs64EmissiveCover(rc));
+    if (surfaceShare <= 0.01f) {
         return o;
     }
     const float3 p = rc.p;
@@ -661,6 +666,13 @@ RS64TraceOut PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) {
     ao *= clear;
     gi *= clear;
 
+    // A translucent glow drawn in front already covers the rest of the pixel.
+    shadow *= surfaceShare;
+    ao *= surfaceShare;
+    gi *= surfaceShare;
+    refl *= surfaceShare;
+    waterF *= surfaceShare;
+
     // Water mixes dst * (1 - F) + R * F: the compose keeps 1 - F of the drawn water (alpha carries -F) and a second, additive draw adds R * F (rgb).
     // The colour target is UNORM, so a ratio against the water's colour clipped every reflection brighter than the water to the same value.
     const bool waterMix = (waterF > 0.0f) && (gShadows.debugMode != 9) && (gShadows.debugMode != 10);
@@ -675,7 +687,7 @@ RS64TraceOut PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) {
         const float sunSeen = (sunCount > 0) ? (1.0f - float(blocked) / float(sunCount)) : 1.0f;
         const float rv = saturate(dot(reflect(-L, n), -v));
         const float lobe = pow(rv, kWaterSunGlintPower) + (kWaterSunSheen / kWaterSunGlint) * pow(rv, kWaterSunSheenPower);
-        glint = gShadows.sunColor.rgb * (lobe * kWaterSunGlint * sunSeen * rc.waterCover * (1.0f - fogHere));
+        glint = gShadows.sunColor.rgb * (lobe * kWaterSunGlint * sunSeen * rc.waterCover * (1.0f - fogHere) * surfaceShare);
     }
 
     const float3 indirect = waterMix ? (waterR * waterF + glint) : (gi + refl);
@@ -704,7 +716,7 @@ float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET
         return debug ? float4(0.2f, 0.4f, 1.0f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f);
     }
     // Floor-facing receivers keep the game's painted shadow (hangar). Debug: cyan. Emissive draws stay unshadowed.
-    if (rs64FloorReceiver(rc.n) || rs64EmissiveReceiver(rc)) {
+    if (rs64FloorReceiver(rc.n) || (rs64EmissiveCover(rc) > 0.5f)) {
         return debug ? float4(0.0f, 0.8f, 0.8f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f);
     }
     const float3 L = gShadows.sunDir.xyz;

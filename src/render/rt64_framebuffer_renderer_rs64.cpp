@@ -361,7 +361,12 @@ namespace RT64 {
                 if (!passes.newView && (emissive || glowCard) && !cm.fillOrCopy) {
                     rs64Shadow.emissiveRanges.push_back({ call.meshDesc.faceIndicesStart, call.callDesc.triangleCount });
                     rs64Shadow.emissiveCalls.push_back(call.callDesc.callIndex);
-                    rs64Shadow.emissiveDepthless.push_back((emissive && cm.xlu && !cm.zUpd) ? 1 : 0);
+                    const bool depthless = emissive && cm.xlu && !cm.zUpd;
+                    rs64Shadow.emissiveDepthless.push_back(depthless ? 1 : 0);
+                    if (depthless) {
+                        const uint32_t shade = rs64lights::packCutoutShade(p.curWorkload->drawData.faceIndices, p.curWorkload->drawData.normColBytes, call.meshDesc.faceIndicesStart, call.callDesc.triangleCount);
+                        rs64Shadow.cutoutRanges.push_back({ { call.meshDesc.faceIndicesStart, call.callDesc.triangleCount }, call.callDesc.callIndex, call.callDesc.tileIndex, rs64lights::CutoutGlow | shade });
+                    }
                 }
 
                 // Translucent world draws (a World Devastator's foot beams, foam) join the cutouts flagged translucent: water reflections alpha-test them.
