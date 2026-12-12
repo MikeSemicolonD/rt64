@@ -575,6 +575,24 @@ namespace rs64lights {
         return fnv1a64(reinterpret_cast<const uint8_t*>(key), sizeof(key), k);
     }
 
+    // Where the game's terrain map is (tile-index array, tile table, packed size) and the level it is for.
+    struct TerrainSource {
+        uint32_t indices = 0;
+        uint32_t table = 0;
+        uint32_t size = 0;
+        uint32_t level = 0;
+
+        bool operator==(const TerrainSource& o) const {
+            return (indices == o.indices) && (table == o.table) && (size == o.size) && (level == o.level);
+        }
+    };
+
+    // A task that draws terrain reads the map; one that draws none only when it moved. After a mission the pointers stay while the game reuses the memory, and
+    // reading that as a map rebuilt it every frame (6 fps in the opening crawl).
+    inline bool terrainMapRead(bool drawn, bool haveMap, const TerrainSource& now, const TerrainSource& last) {
+        return drawn || !haveMap || !(now == last);
+    }
+
     // Each sample whose tile maps to one cell votes for that cell's record-space offset; a strict majority of at least two wins,
     // or any votes that all agree with the previous frame's origin; with no votes at all (only flat far tiles drawn) the previous origin carries over.
     inline uint32_t solveTerrainOrigin(const TerrainMap& m, const TerrainSample* s, size_t n, int32_t& ox, int32_t& oz, bool hasPrev = false, int32_t prevX = 0, int32_t prevZ = 0) {

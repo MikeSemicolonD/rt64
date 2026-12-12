@@ -1653,8 +1653,21 @@ namespace RT64 {
             s_refresh_ok = true;
             return true;
         }
-        static void f5_capture_terrain(State* state) {
-            if (f5_refresh_terrain_map(state)) {
+        // drawn: this task draws terrain.
+        static void f5_capture_terrain(State* state, bool drawn) {
+            static rs64lights::TerrainSource s_source;
+            static bool s_ok = false;
+            const uint8_t* ram = state->RDRAM;
+            constexpr uint32_t kMapHeader = 0x80136DC0u;
+            constexpr uint32_t kCurrentLevel = 0x80130B70u;
+            const rs64lights::TerrainSource source{ rd_be_u32(ram, kMapHeader), rd_be_u32(ram, kMapHeader + 4), rd_be_u32(ram, kMapHeader + 0x38), rd_be_u32(ram, kCurrentLevel) };
+
+            if (rs64lights::terrainMapRead(drawn, s_ok, source, s_source)) {
+                s_ok = f5_refresh_terrain_map(state);
+                s_source = source;
+            }
+
+            if (s_ok) {
                 state->ext.workloadQueue->workloads[state->ext.workloadQueue->writeCursor].rs64Terrain.map = s_terrain_map;
             }
         }
@@ -2193,7 +2206,7 @@ namespace RT64 {
                 s_sun_task = state->displayListCounter;
                 f5_capture_sun(state);
                 if (rs64lights::config().shadowTerrain) {
-                    f5_capture_terrain(state);
+                    f5_capture_terrain(state, false);
                 }
             }
             if (s_inner[OP]) {
@@ -3156,6 +3169,7 @@ namespace RT64 {
 
             if (rs64lights::sceneCaptureEnabled(rs64lights::config()) && rs64lights::config().shadowTerrain)
             {
+                f5_capture_terrain(state, true);
                 f5_note_terrain_tile(state, *dl, flatTile);
             }
 
