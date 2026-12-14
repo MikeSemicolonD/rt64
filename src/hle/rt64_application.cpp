@@ -336,7 +336,7 @@ namespace RT64 {
             }
         }
 
-        fprintf(stderr, "[gfx] graphics API: %s -> %s (%s), GPU \"%s\"\n", nlohmann::json(userConfig.graphicsAPI).get<std::string>().c_str(), nlohmann::json(chosenGraphicsAPI).get<std::string>().c_str(), apiReason, deviceDescription.name.c_str());
+        fprintf(stderr, "[gfx] graphics API: %s -> %s (%s), GPU \"%s\", driver 0x%" PRIx64 "\n", nlohmann::json(userConfig.graphicsAPI).get<std::string>().c_str(), nlohmann::json(chosenGraphicsAPI).get<std::string>().c_str(), apiReason, deviceDescription.name.c_str(), deviceDescription.driverVersion);
 
         // Without the ubershader draws wait for their specialized shaders; texture slots imply it, ROGUESQ_UBERSHADER=0 forces it for testing.
         textureSlots = UsesTextureSlots(chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D11, chosenGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12, device->getCapabilities());
