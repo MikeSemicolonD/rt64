@@ -63,6 +63,9 @@ namespace RT64 {
         resolvedHashVersions.clear();
         fileSystemStreamResolvedPaths.clear();
 
+        // Closes the packs' files, so a pack that was unloaded can be replaced or deleted while the game runs.
+        fileSystems.clear();
+
         usedTexturePoolSize = 0;
         cachedTexturePoolSize = 0;
         fileSystemIsDirectory = false;
