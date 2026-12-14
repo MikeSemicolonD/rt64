@@ -201,12 +201,18 @@ namespace rs64lights {
         return (m.alphaCompare || m.cvgXAlpha) ? CasterCutout : CasterOpaque;
     }
 
-    // Puts the far side of a see-through convex mesh before its near side, each side keeping its order. The game draws a shield dome's panels in a fixed
-    // order, so a near panel drawn before the far one behind it blended the wrong way round and stood out as a block. clip(v, out) gives vertex v's clip x, y, w.
+    // Orders the calls of a see-through convex mesh far side first: far calls, then calls holding both sides (their far triangles moved first), then near
+    // calls, each group keeping its order. The game draws a shield dome's panels in a fixed order, so a near panel drawn before the far one behind it blended
+    // the wrong way round. Whole calls move because each carries its own prim color. Returns the call order; clip(v, out) gives vertex v's clip x, y, w.
     template <class Clip>
-    void farSideFirst(uint32_t* indices, size_t triangles, Clip&& clip) {
-        std::vector<uint32_t> sides[2];
+    std::vector<uint32_t> farSideFirst(uint32_t* indices, const uint32_t* callTriangles, size_t calls, Clip&& clip) {
+        std::vector<uint8_t> sides;
         double depth[2] = {};
+        size_t count[2] = {};
+        size_t triangles = 0;
+        for (size_t c = 0; c < calls; ++c) {
+            triangles += callTriangles[c];
+        }
 
         for (size_t t = 0; t < triangles; ++t) {
             float p[3][3];
@@ -219,16 +225,43 @@ namespace rs64lights {
                 - double(p[0][1]) * (double(p[1][0]) * p[2][2] - double(p[2][0]) * p[1][2])
                 + double(p[0][2]) * (double(p[1][0]) * p[2][1] - double(p[2][0]) * p[1][1]);
             const int side = (det < 0.0) ? 1 : 0;
-            sides[side].insert(sides[side].end(), indices + t * 3, indices + t * 3 + 3);
+            sides.push_back(uint8_t(side));
             depth[side] += double(p[0][2]) + p[1][2] + p[2][2];
+            count[side]++;
         }
 
-        if (sides[0].empty() || sides[1].empty()) {
-            return;
+        std::vector<uint32_t> order(calls);
+        for (size_t c = 0; c < calls; ++c) {
+            order[c] = uint32_t(c);
         }
 
-        const int farSide = (depth[0] / double(sides[0].size()) >= depth[1] / double(sides[1].size())) ? 0 : 1;
-        std::copy(sides[1 - farSide].begin(), sides[1 - farSide].end(), std::copy(sides[farSide].begin(), sides[farSide].end(), indices));
+        if ((count[0] == 0) || (count[1] == 0)) {
+            return order;
+        }
+
+        const uint8_t farSide = (depth[0] / double(count[0]) >= depth[1] / double(count[1])) ? 0 : 1;
+        std::vector<int> rank(calls);
+        size_t start = 0;
+        for (size_t c = 0; c < calls; ++c) {
+            const size_t end = start + callTriangles[c];
+            const size_t farCount = size_t(std::count(sides.begin() + start, sides.begin() + end, farSide));
+            rank[c] = (farCount == callTriangles[c]) ? 0 : ((farCount == 0) ? 2 : 1);
+            if (rank[c] == 1) {
+                std::vector<uint32_t> sorted;
+                for (int pass = 0; pass < 2; ++pass) {
+                    for (size_t t = start; t < end; ++t) {
+                        if ((sides[t] == farSide) == (pass == 0)) {
+                            sorted.insert(sorted.end(), indices + t * 3, indices + t * 3 + 3);
+                        }
+                    }
+                }
+                std::copy(sorted.begin(), sorted.end(), indices + start * 3);
+            }
+            start = end;
+        }
+
+        std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return rank[a] < rank[b]; });
+        return order;
     }
 
     // Reference for the threshold RS64Trace.hlsli computes itself: raster discards alpha < blend alpha for G_AC_THRESHOLD; dither and coverage x alpha use the midpoint.

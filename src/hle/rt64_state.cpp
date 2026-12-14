@@ -946,17 +946,39 @@ namespace RT64 {
                         continue;
                     }
 
-                    uint32_t triangles = first.callDesc.triangleCount;
+                    const uint32_t g = d;
+                    std::vector<uint32_t> counts = { first.callDesc.triangleCount };
                     while ((d + 1 < proj.gameCallCount) && shield(proj.gameCalls[d + 1].callDesc) && (proj.gameCalls[d + 1].callDesc.minWorldMatrix == first.callDesc.minWorldMatrix)) {
-                        triangles += proj.gameCalls[++d].callDesc.triangleCount;
+                        counts.push_back(proj.gameCalls[++d].callDesc.triangleCount);
                     }
 
-                    rs64lights::farSideFirst(&workload.drawData.faceIndices[first.meshDesc.faceIndicesStart], triangles, [&](uint32_t v, float out[3]) {
+                    uint32_t *indices = &workload.drawData.faceIndices[first.meshDesc.faceIndicesStart];
+                    const std::vector<uint32_t> order = rs64lights::farSideFirst(indices, counts.data(), counts.size(), [&](uint32_t v, float out[3]) {
                         const hlslpp::float4 &c = workload.drawData.posTransformed[v];
                         out[0] = c.x;
                         out[1] = c.y;
                         out[2] = c.w;
                     });
+
+                    if (std::is_sorted(order.begin(), order.end())) {
+                        continue;
+                    }
+
+                    const std::vector<GameCall> calls(proj.gameCalls.begin() + g, proj.gameCalls.begin() + d + 1);
+                    std::vector<uint32_t> faces;
+                    for (uint32_t c : order) {
+                        const uint32_t *src = &workload.drawData.faceIndices[calls[c].meshDesc.faceIndicesStart];
+                        faces.insert(faces.end(), src, src + calls[c].callDesc.triangleCount * 3);
+                    }
+
+                    std::copy(faces.begin(), faces.end(), indices);
+                    uint32_t start = calls[0].meshDesc.faceIndicesStart;
+                    for (size_t k = 0; k < order.size(); k++) {
+                        GameCall &call = proj.gameCalls[g + k];
+                        call = calls[order[k]];
+                        call.meshDesc.faceIndicesStart = start;
+                        start += call.callDesc.triangleCount * 3;
+                    }
                 }
             }
         }
