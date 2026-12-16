@@ -926,10 +926,10 @@ namespace RT64 {
         }
     }
 
-    // The shield dome's draws (untextured, double-sided, see-through; one per panel or two, as each sets its prim colour) get their far side first.
+    // The shield dome's draws (untextured, double-sided, see-through; one per panel or two with prim alpha, or one call with vertex alpha) get their far side first.
     void State::rs64OrderShields(Workload &workload) {
         const auto shield = [](const DrawCall &c) {
-            return (c.colorCombiner.L == 0xFCFFFFFFu) && (c.colorCombiner.H == 0xFFFE7638u) && (c.otherMode.L == 0xC8124A50u) && (c.minWorldMatrix == c.maxWorldMatrix);
+            return rs64lights::shieldDraw(c.colorCombiner.L, c.colorCombiner.H, c.otherMode.L) && (c.minWorldMatrix == c.maxWorldMatrix);
         };
 
         for (uint32_t f = 0; f < workload.fbPairCount; f++) {

@@ -201,6 +201,15 @@ namespace rs64lights {
         return (m.alphaCompare || m.cvgXAlpha) ? CasterCutout : CasterOpaque;
     }
 
+    // A shield dome draw: untextured, see-through, its alpha from the prim color per panel (fogged levels) or from the vertices in one call (CHICKEN).
+    inline bool shieldDraw(uint32_t combinerL, uint32_t combinerH, uint32_t otherModeL) {
+        if (combinerL != 0xFCFFFFFFu) {
+            return false;
+        }
+
+        return ((combinerH == 0xFFFE7638u) && (otherModeL == 0xC8124A50u)) || ((combinerH == 0xFFFE793Cu) && (otherModeL == 0x00504A50u));
+    }
+
     // Orders the calls of a see-through convex mesh far side first: far calls, then calls holding both sides (their far triangles moved first), then near
     // calls, each group keeping its order. The game draws a shield dome's panels in a fixed order, so a near panel drawn before the far one behind it blended
     // the wrong way round. Whole calls move because each carries its own prim color. Returns the call order; clip(v, out) gives vertex v's clip x, y, w.
