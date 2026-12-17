@@ -214,7 +214,7 @@ namespace RT64 {
         // The cache key covers the shader code, spec constants and register base only, so an empty layout gives the same entries the game uses.
         std::unique_ptr<RenderPipelineLayout> pipelineLayout = device->createPipelineLayout(RenderPipelineLayoutDesc());
         OptimizerCacheSPIRV optimizerCache;
-        optimizerCache.initialize(true);
+        optimizerCache.initialize(true, false);
 
         std::atomic<uint32_t> nextIndex = 0;
         std::atomic<uint32_t> doneCount = 0;
@@ -314,7 +314,11 @@ namespace RT64 {
 
         // Initialize the re-spirv optimizer cache.
         if (shaderFormat == RenderShaderFormat::SPIRV) {
-            optimizerCacheSPIRV.initialize(textureSlots);
+            const bool singleSourceBlend = UsesSingleSourceBlend(shaderFormat, device->getCapabilities());
+
+            optimizerCacheSPIRV.initialize(textureSlots, singleSourceBlend);
+
+            fprintf(stderr, "[gfx] raster shaders: %s textures, %s source blending\n", textureSlots ? "slot" : "bindless", singleSourceBlend ? "single" : "dual");
         }
 
         // Combinations are recorded as otherMode L/H, combiner L/H, flags. Without an ubershader the lists seen in earlier sessions are

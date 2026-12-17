@@ -45,6 +45,13 @@ namespace RT64 {
         return allowed && capabilities.computeShaders;
     }
 
+    // SPIR-V GPUs without dual source blending (every Mali) get pixel shaders that carry the blend factor in the color output's alpha.
+    // ROGUESQ_DUAL_SRC_BLEND=0 forces that path for testing.
+    inline bool UsesSingleSourceBlend(RenderShaderFormat shaderFormat, const RenderDeviceCapabilities &capabilities) {
+        static const bool allowed = rs64env::on("ROGUESQ_DUAL_SRC_BLEND", true);
+        return (shaderFormat == RenderShaderFormat::SPIRV) && !(allowed && capabilities.dualSrcBlend);
+    }
+
     // Must match RT64_TMEM_SLOTS in the slot shaders: the SPIR-V ones use 4 so a draw's textures fit 16 per stage.
     inline uint32_t TMEMSlotCount(bool d3d11) {
         return d3d11 ? 8 : 4;
@@ -62,7 +69,7 @@ namespace RT64 {
         respv::Shader rasterPSFlat;
         respv::Shader rasterPSFlatMS;
 
-        void initialize(bool textureSlots);
+        void initialize(bool textureSlots, bool singleSourceBlend);
     };
 
     struct PipelineCreation {
@@ -77,6 +84,9 @@ namespace RT64 {
         bool zUpd;
         bool cvgAdd;
         bool usesHDR;
+
+        // The pixel shader is a NO_DUAL_SRC_BLEND variant: blend with SRC_ALPHA instead of SRC1_ALPHA.
+        bool singleSourceBlend = false;
 
         // RS64 HDR: adds this draw's light (colour x blend factor) into the emissive target and leaves depth alone.
         bool rs64Emissive = false;

@@ -289,7 +289,20 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
         resultColor.rgb = lerp(resultColor.rgb, float3(1.0f, 0.0f, 0.0f), 0.5f);
     }
 #endif
-    
+
+#ifdef NO_DUAL_SRC_BLEND
+    // One output: the blend factor takes the place of coverage, so coverage effects are approximate on blended draws.
+    // The ubershader always blends, so its opaque draws need a factor of 1 too.
+    if (alphaBlend) {
+        resultColor.a = resultAlpha.a;
+    }
+#ifdef DYNAMIC_RENDER_PARAMS
+    else {
+        resultColor.a = 1.0f;
+    }
+#endif
+#endif
+
     return true;
 }
 
@@ -315,7 +328,9 @@ void PSMain(
     , bool isFrontFace : SV_IsFrontFace
 #endif
     , [[vk::location(0)]] [[vk::index(0)]] out float4 pixelColor : SV_TARGET0
+#if !defined(NO_DUAL_SRC_BLEND)
     , [[vk::location(0)]] [[vk::index(1)]] out float4 pixelAlpha : SV_TARGET1
+#endif
 )
 {
 #if !defined(DYNAMIC_RENDER_PARAMS)
@@ -338,6 +353,8 @@ void PSMain(
     }
 
     pixelColor = resultColor;
+#if !defined(NO_DUAL_SRC_BLEND)
     pixelAlpha = resultAlpha;
+#endif
 }
 #endif
