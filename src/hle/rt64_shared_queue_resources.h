@@ -71,6 +71,7 @@ namespace RT64 {
         bool rtConfigChanged = true;
         bool userConfigChanged = true;
         bool fbConfigChanged = true;
+        bool releaseTargets = false;
         bool newConfigValidated = false;
         std::mutex configurationMutex;
 
@@ -140,10 +141,10 @@ namespace RT64 {
             renderTargetManager.setMultisampling(multisampling);
         }
 
-        // The workload thread frees the render targets, tile copies and interpolated targets before its next workload, as on a resolution change.
+        // The workload thread frees the render targets, tile copies and interpolated targets once the last frame's interpolated frames are shown, as on a resolution change.
         void discardFramebuffers() {
             std::scoped_lock<std::mutex> configurationLock(configurationMutex);
-            fbConfigChanged = true;
+            releaseTargets = true;
         }
 
 #   if RT_ENABLED

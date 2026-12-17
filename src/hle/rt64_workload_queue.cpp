@@ -414,16 +414,26 @@ namespace RT64 {
         // Store the rate that was chosen for the configuration.
         ext.sharedResources->targetRate = workloadConfig.targetRate;
 
+        // A screen release never waits: the last frame's present may not come until this workload finishes (a skipped cutscene, issue 111).
+        bool releaseNow = false;
+        if (ext.sharedResources->releaseTargets) {
+            std::scoped_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
+            const InterpolatedFrameCounters &counters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex];
+            releaseNow = (counters.presented >= counters.available);
+        }
+
+        const bool discardTargets = ext.sharedResources->fbConfigChanged || releaseNow;
+
 #   if RT_ENABLED
         workloadConfig.raytracingEnabled = rtEnabled;
 
-        if (workloadConfig.raytracingEnabled && (ext.sharedResources->rtConfigChanged || ext.sharedResources->fbConfigChanged || sizeChanged)) {
+        if (workloadConfig.raytracingEnabled && (ext.sharedResources->rtConfigChanged || discardTargets || sizeChanged)) {
             // Only load the RT pipeline if the device supports it.
              if (ext.device->getCapabilities().raytracing && !ext.rtShaderCache->isSetup()) {
                  ext.rtShaderCache->setup();
             }
 
-            framebufferRenderer->setRaytracingConfig(ext.sharedResources->rtConfig, ext.sharedResources->fbConfigChanged || sizeChanged);
+            framebufferRenderer->setRaytracingConfig(ext.sharedResources->rtConfig, discardTargets || sizeChanged);
             ext.sharedResources->rtConfigChanged = false;
         }
 #   endif
@@ -431,7 +441,7 @@ namespace RT64 {
         workloadConfig.postBlendNoise = ext.sharedResources->emulatorConfig.dither.postBlendNoise;
         workloadConfig.postBlendNoiseNegative = ext.sharedResources->emulatorConfig.dither.postBlendNoiseNegative;
         
-        if (ext.sharedResources->fbConfigChanged || sizeChanged) {
+        if (discardTargets || sizeChanged) {
             {
                 // Wait until the other queue has stopped using the interpolated color targets.
                 std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
@@ -448,6 +458,7 @@ namespace RT64 {
             targetManager.destroyAll();
             fbManager.destroyAllTileCopies();
             ext.sharedResources->fbConfigChanged = false;
+            ext.sharedResources->releaseTargets = false;
             ext.sharedResources->interpolatedColorTargets.clear();
         }
 
