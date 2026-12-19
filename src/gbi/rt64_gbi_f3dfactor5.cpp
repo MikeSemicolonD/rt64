@@ -2957,9 +2957,13 @@ namespace RT64 {
                 rs64lights::TerrainCellColors& hc = pass.harvest.emplace_back();
                 hc.cell = uint32_t(cell);
 
+                const uint8_t* lit = &s_terrain_map->colors[cell * 75];
+
                 for (int k = 0; k < 25; ++k) {
                     for (int ch = 0; ch < 3; ++ch) {
                         hc.rgb[k * 3 + ch] = uint8_t(C[k][ch] + 0.5f);
+                        pass.drawnLight += C[k][ch];
+                        pass.mapLight += lit[k * 3 + ch];
                     }
                 }
             }

@@ -56,6 +56,8 @@ namespace interop {
         float4 skyZenith;
         // The sky dome as a sphere in camera space (centre, radius; w = 0 when unknown): where a missed water reflection ray meets the drawn sky.
         float4 skyDome;
+        // x: how lit the frame's terrain is (rs64lights::terrainSceneLight), which the water's reflection follows into a fade to black.
+        float4 sceneLight;
     };
 #ifdef HLSL_CPU
 };

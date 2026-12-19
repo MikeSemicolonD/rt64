@@ -49,6 +49,11 @@ namespace rs64lights {
         uint8_t rgb[75] = {};
     };
 
+    // How lit the frame's terrain is against the map's own lighting: 1 in play (extra lights only brighten), toward 0 as the game fades to black.
+    inline float terrainSceneLight(float drawnLight, float mapLight) {
+        return (mapLight > 0.0f) ? std::min(drawnLight / mapLight, 1.0f) : 1.0f;
+    }
+
     // Whole-map terrain pass for one workload: the anchor game call the GBI emitted at the first terrain record and the record-space origin (in cells).
     struct TerrainPassFrame {
         std::shared_ptr<const TerrainMap> map;
@@ -58,6 +63,8 @@ namespace rs64lights {
         // This frame's water level (heightmap units).
         int32_t waterLevel = 0;
         std::vector<TerrainCellColors> harvest;
+        // Sums of the harvested cells' colours as the game drew them and as the map lights them: their ratio is the game's fade to black.
+        float drawnLight = 0.0f, mapLight = 0.0f;
         // The clock for the texture animations, in 30 Hz ticks of game time.
         uint64_t task = 0;
         // Land fades out toward the fog end (RS64TerrainCB::fogClip).

@@ -690,7 +690,7 @@ RS64TraceOut PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) {
         glint = gShadows.sunColor.rgb * (lobe * kWaterSunGlint * sunSeen * rc.waterCover * (1.0f - fogHere) * surfaceShare);
     }
 
-    const float3 indirect = waterMix ? (waterR * waterF + glint) : (gi + refl);
+    const float3 indirect = waterMix ? (waterR * waterF + glint) * gShadows.sceneLight.x : (gi + refl);
     if (any(gi > 0.0f) || (any(refl != 0.0f) && !rc.water)) {
         radius = max(radius, gShadows.giParams.w);
     }

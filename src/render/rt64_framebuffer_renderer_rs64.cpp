@@ -1036,6 +1036,8 @@ namespace RT64 {
         cb.skyHorizon = { (float)skyH.x, (float)skyH.y, (float)skyH.z, cfg.waterShadow };
         cb.skyZenith = { (float)skyZ.x, (float)skyZ.y, (float)skyZ.z, ((float)skyZ.w > 0.0f) ? cfg.reflSky : 0.0f };
         cb.skyDome = { (float)rs64Shadow.skyDome.x, (float)rs64Shadow.skyDome.y, (float)rs64Shadow.skyDome.z, (float)rs64Shadow.skyDome.w };
+        const rs64lights::TerrainPassFrame &terrainPass = p.curWorkload->rs64TerrainPass;
+        cb.sceneLight = { rs64lights::terrainSceneLight(terrainPass.drawnLight, terrainPass.mapLight), 0.0f, 0.0f, 0.0f };
         cb.featureMask |= (soft && (cb.waterPrim > 0)) ? 16u : 0u;
         cb.featureMask |= cfg.modelTerminator ? 32u : 0u;
         if (framebuffer.rs64.newView) {
