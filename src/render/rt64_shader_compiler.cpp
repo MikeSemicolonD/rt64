@@ -154,7 +154,7 @@ namespace RT64 {
         IDxcOperationResult *result = nullptr;
         guardedLink(dxcLinker, entryName.c_str(), profile.c_str(), libraryBlobNames, libraryBlobCount, &result);
         if (result == nullptr) {
-            dxcLinker->Release();
+            // The linker is leaked: after a fault its state is broken, and releasing it faults again outside the guard.
             fprintf(stderr, "[shader-error] dxcompiler faulted in Link; the variant is dropped\n");
             throw std::runtime_error("dxcompiler faulted in Link");
         }
