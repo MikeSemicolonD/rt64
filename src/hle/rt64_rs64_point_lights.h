@@ -301,6 +301,41 @@ namespace rs64lights {
         return out;
     }
 
+    // Collects a mesh's DL chunks from its head (+0x0 next, +0x4 back). False when they are not its own: a built model's head has no back-link and its tail
+    // pointer is in the same chain, while a mesh built on the fly keeps two unrelated pointers (a collected pickup's light flashed on other models).
+    template <typename Read, typename Valid>
+    inline bool meshChunkChain(uint32_t head, uint32_t tail, const Read& read, const Valid& valid, std::vector<uint32_t>& chain) {
+        chain.clear();
+        if (!valid(head) || (read(head + 4) != 0)) {
+            return false;
+        }
+        bool tailSeen = false;
+        for (uint32_t c = head; chain.size() < 1024;) {
+            chain.push_back(c);
+            tailSeen = tailSeen || (c == tail);
+            const uint32_t next = read(c);
+            if (!valid(next) || (read(next + 4) != c)) {
+                break;
+            }
+            c = next;
+        }
+        return tailSeen;
+    }
+
+    // Whether a mesh's registered DL chunks are another model's. Once seen foreign they stay so until the game gives the mesh new head pointers.
+    struct ChunkOwner {
+        uint32_t headA = 0;
+        uint32_t headB = 0;
+        bool stale = false;
+
+        void update(uint32_t a, uint32_t b, bool foreign) {
+            const bool sameHeads = (a == headA) && (b == headB);
+            stale = foreign || (sameHeads && stale);
+            headA = a;
+            headB = b;
+        }
+    };
+
     // Drops lights whose reach is under minReach of their distance from the camera (a distant ship's 50-unit exhaust lights a few pixels), so they
     // don't take slots from nearer lights. Returns the count.
     inline size_t dropFarLights(Resolved* lights, size_t n, float minReach) {

@@ -1111,7 +1111,7 @@ namespace RT64 {
             std::vector<uint8_t> craft;
             // Per mesh: its meshdef, and whether its chunk heads currently fail the ownership check (f5_mesh_registry).
             std::vector<uint32_t> md;
-            std::vector<uint8_t> stale;
+            std::vector<rs64lights::ChunkOwner> owner;
             // Per mesh: whether an emissive light preset names it, as of emissiveGen (State::rs64EmissiveGeneration).
             std::vector<uint8_t> emissive;
             std::vector<uint32_t> emissiveGen;
@@ -1150,7 +1150,7 @@ namespace RT64 {
             p.noCast.clear();
             p.craft.clear();
             p.md.clear();
-            p.stale.clear();
+            p.owner.clear();
             p.emissive.clear();
             p.emissiveGen.clear();
             for (uint32_t b = 0; b < 25; ++b) {
@@ -1183,7 +1183,7 @@ namespace RT64 {
                                 p.noCast.push_back(rs64lights::laserBolt(key) ? 1 : (rs64lights::cutoutDenied(key) ? 2 : 0));
                                 p.craft.push_back(rs64lights::movingCraft(key) ? 1 : 0);
                                 p.md.push_back(md);
-                                p.stale.push_back(0);
+                                p.owner.push_back({});
                                 p.md1Mesh.emplace(md, meshIdx);
                             }
                         }
@@ -1222,15 +1222,21 @@ namespace RT64 {
             }
 
             // DL chunk memory is recycled without the HOB table changing, so chains are walked from the current heads every task (a hangar prop in a chunk the Y-wing had owned took its exhaust lights).
+            // Meshes the game builds on the fly (r_pow, debris1) keep pointers into DL memory other models reuse, so they claim no chunks (meshChunkChain).
+            const auto read = [ram](uint32_t a) { return rd_be_u32(ram, a); };
+            const auto valid = [](uint32_t a) { return f5_host_vaddr_ok(a, 0x108); };
+            static std::vector<uint32_t> s_chain;
             r.chunkMesh.clear();
+
             for (uint32_t i = 0; i < (uint32_t)r.md.size(); ++i) {
-                for (uint32_t off : { 0x3Cu, 0x40u }) {
-                    uint32_t c = rd_be_u32(ram, r.md[i] + off);
-                    for (int k = 0; (k < 64) && f5_host_vaddr_ok(c, 0x108); ++k) {
+                const uint32_t head = rd_be_u32(ram, r.md[i] + 0x3C);
+                const uint32_t tail = rd_be_u32(ram, r.md[i] + 0x40);
+
+                r.owner[i].update(head, tail, !rs64lights::meshChunkChain(head, tail, read, valid, s_chain));
+
+                if (!r.owner[i].stale) {
+                    for (uint32_t c : s_chain) {
                         r.chunkMesh.emplace(c & 0x00FFFFFFu, i);
-                        const uint32_t nx = rd_be_u32(ram, c);
-                        if (!f5_host_vaddr_ok(nx, 0x108) || (rd_be_u32(ram, nx + 4) != (0x80000000u | (c & 0x00FFFFFFu)))) break;
-                        c = nx;
                     }
                 }
             }
@@ -1238,16 +1244,6 @@ namespace RT64 {
             static const bool s_lg = rs64env::on("ROGUESQ_LOG_MESH_ID", false);
             if (rebuilt && s_lg) {
                 std::fprintf(stderr, "[mesh-id] HOB table changed: %zu meshes, %zu DL chunks mapped\n", r.names.size(), r.chunkMesh.size());
-            }
-            // A real chain head has back-link 0 (+0x3C) or links into the mesh's own chain (+0x40). Meshes the game builds on the fly (r_pow, debris1)
-            // keep head pointers into DL memory other models reuse, so their registered chunks are someone else's; checked each frame, as memory moves on.
-            for (size_t i = 0; i < r.md.size(); ++i) {
-                const uint32_t a = rd_be_u32(ram, r.md[i] + 0x3C);
-                const uint32_t b = rd_be_u32(ram, r.md[i] + 0x40);
-                const uint32_t backA = f5_vaddr_ok(a, 8) ? rd_be_u32(ram, a + 4) : 0u;
-                const uint32_t backB = f5_vaddr_ok(b, 8) ? rd_be_u32(ram, b + 4) : 0u;
-                const auto own = r.chunkMesh.find(backB & 0x00FFFFFFu);
-                r.stale[i] = (backA != 0) || ((backB != 0) && ((own == r.chunkMesh.end()) || (own->second != i)));
             }
             return r;
         }
@@ -2264,7 +2260,7 @@ namespace RT64 {
             F5MeshRegistry& reg = f5_mesh_registry(state);
             const auto it = reg.chunkMesh.find(target & 0x00FFFFFFu);
             // A stale mesh's registered chunks belong to whatever reused that memory (a collected pickup's light stuck to the player's craft).
-            if ((it == reg.chunkMesh.end()) || reg.stale[it->second]) {
+            if ((it == reg.chunkMesh.end()) || reg.owner[it->second].stale) {
                 return;
             }
             // The marks follow the mesh the part's modelview load named, as its key does: a chunk shared with another mesh dropped the engine glow every other frame.
